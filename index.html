@@ -10,7 +10,26 @@
   :root {
     --bg: #f5f6f8; --card: #ffffff; --text: #1f2328; --muted: #656d76; --border: #d0d7de;
     --primary: #1a73e8; --primary-text: #fff; --ok: #1e8e3e; --bad: #d93025; --warn: #f9ab00;
+    --input-bg: #fff; --line: #eaeef2; --th-bg: #f6f8fa; --hover: #f1f3f4;
+    --nav-active-bg: #e8f0fe; --nav-active-border: #c6dafc;
+    --b-gris-bg: #e8eaed; --b-gris: #3c4043; --b-azul-bg: #e8f0fe; --b-azul: #1967d2;
+    --b-verde-bg: #e6f4ea; --b-verde: #137333; --b-rojo-bg: #fce8e6; --b-rojo: #c5221f;
+    --b-ambar-bg: #fef7e0; --b-ambar: #b06000;
+    --toast-bg: #323232; --overlay: rgba(0,0,0,.4);
     --radius: 10px;
+    color-scheme: light;
+  }
+  /* Modo oscuro: lo activa data-theme="dark" en <html> (elegido a mano o según el sistema, ver aplicarTema). */
+  :root[data-theme="dark"] {
+    --bg: #0f1216; --card: #181c22; --text: #e6e8eb; --muted: #9aa4af; --border: #2f3640;
+    --primary: #6ea8fe; --primary-text: #0b1220; --ok: #3fb768; --bad: #f2716a; --warn: #f5c04a;
+    --input-bg: #11151a; --line: #262c34; --th-bg: #1e232a; --hover: #222831;
+    --nav-active-bg: #1d2b44; --nav-active-border: #2f4a75;
+    --b-gris-bg: #2a2f36; --b-gris: #c4c9cf; --b-azul-bg: #1d2b44; --b-azul: #8ab4f8;
+    --b-verde-bg: #173324; --b-verde: #81c995; --b-rojo-bg: #3d1c1a; --b-rojo: #f6aea9;
+    --b-ambar-bg: #3a2c10; --b-ambar: #fdd663;
+    --toast-bg: #2b3038; --overlay: rgba(0,0,0,.6);
+    color-scheme: dark;
   }
   * { box-sizing: border-box; }
   html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text);
@@ -28,7 +47,7 @@
   nav { display: flex; gap: 4px; padding: 0 12px 8px; overflow-x: auto; }
   nav button { background: none; border: 1px solid transparent; padding: 6px 12px; border-radius: 20px; cursor: pointer;
     color: var(--text); white-space: nowrap; font-size: 14px; }
-  nav button.active { background: #e8f0fe; color: var(--primary); border-color: #c6dafc; font-weight: 600; }
+  nav button.active { background: var(--nav-active-bg); color: var(--primary); border-color: var(--nav-active-border); font-weight: 600; }
 
   main { max-width: 1100px; margin: 0 auto; padding: 16px; }
   .card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px; margin-bottom: 16px; }
@@ -36,36 +55,36 @@
   .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: flex-end; }
   label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 4px; }
   input, select, textarea { width: 100%; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px;
-    font: inherit; background: #fff; color: var(--text); }
+    font: inherit; background: var(--input-bg); color: var(--text); }
   textarea { min-height: 90px; }
   input[type=checkbox] { width: auto; }
   .field { margin-bottom: 10px; flex: 1; min-width: 150px; }
   button.btn { background: var(--primary); color: var(--primary-text); border: 0; padding: 9px 16px; border-radius: 8px;
     cursor: pointer; font: inherit; font-weight: 600; }
   button.btn:disabled { opacity: .5; cursor: default; }
-  button.btn.sec { background: #fff; color: var(--primary); border: 1px solid var(--border); }
-  button.btn.danger { background: var(--bad); }
+  button.btn.sec { background: var(--card); color: var(--primary); border: 1px solid var(--border); }
+  button.btn.danger { background: #d93025; color: #fff; }
   button.btn.small { padding: 5px 10px; font-size: 13px; }
   button.btn.big { width: 100%; padding: 16px; font-size: 18px; }
 
   table { width: 100%; border-collapse: collapse; font-size: 14px; }
-  th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid #eaeef2; vertical-align: top; }
-  th { background: #f6f8fa; font-weight: 600; position: sticky; top: 0; }
+  th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { background: var(--th-bg); font-weight: 600; position: sticky; top: 0; }
   td.num, th.num { text-align: right; }
-  .table-wrap { overflow: auto; max-height: 60vh; border: 1px solid #eaeef2; border-radius: 8px; }
+  .table-wrap { overflow: auto; max-height: 60vh; border: 1px solid var(--line); border-radius: 8px; }
 
   .badge { display: inline-block; padding: 2px 8px; border-radius: 10px; font-size: 12px; font-weight: 600; }
-  .b-IMPRESO { background: #e8eaed; color: #3c4043; }
-  .b-ENTREGADO { background: #e8f0fe; color: #1967d2; }
-  .b-USADO { background: #e6f4ea; color: #137333; }
-  .b-ANULADO { background: #fce8e6; color: #c5221f; }
-  .b-VENCIDO { background: #fef7e0; color: #b06000; }
-  .b-OK { background: #e6f4ea; color: #137333; }
-  .b-EXCEDIDO { background: #fce8e6; color: #c5221f; }
-  .b-FALTAN { background: #fef7e0; color: #b06000; }
-  .b-SIN_CUPO { background: #e8eaed; color: #3c4043; }
+  .b-IMPRESO { background: var(--b-gris-bg); color: var(--b-gris); }
+  .b-ENTREGADO { background: var(--b-azul-bg); color: var(--b-azul); }
+  .b-USADO { background: var(--b-verde-bg); color: var(--b-verde); }
+  .b-ANULADO { background: var(--b-rojo-bg); color: var(--b-rojo); }
+  .b-VENCIDO { background: var(--b-ambar-bg); color: var(--b-ambar); }
+  .b-OK { background: var(--b-verde-bg); color: var(--b-verde); }
+  .b-EXCEDIDO { background: var(--b-rojo-bg); color: var(--b-rojo); }
+  .b-FALTAN { background: var(--b-ambar-bg); color: var(--b-ambar); }
+  .b-SIN_CUPO { background: var(--b-gris-bg); color: var(--b-gris); }
   tr.clic { cursor: pointer; }
-  tr.clic:hover td { background: #f1f3f4; }
+  tr.clic:hover td { background: var(--hover); }
 
   .kpis { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); }
   .kpi { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px; }
@@ -73,12 +92,12 @@
   .kpi .l { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .03em; }
 
   .tabs { display: flex; gap: 6px; margin-bottom: 12px; flex-wrap: wrap; }
-  .tabs button { border: 1px solid var(--border); background: #fff; padding: 6px 12px; border-radius: 8px; cursor: pointer; font: inherit; }
-  .tabs button.active { background: var(--primary); color: #fff; border-color: var(--primary); }
+  .tabs button { border: 1px solid var(--border); background: var(--card); color: var(--text); padding: 6px 12px; border-radius: 8px; cursor: pointer; font: inherit; }
+  .tabs button.active { background: var(--primary); color: var(--primary-text); border-color: var(--primary); }
 
-  #toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); background: #323232; color: #fff;
+  #toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); background: var(--toast-bg); color: #fff;
     padding: 10px 18px; border-radius: 8px; z-index: 100; max-width: 90vw; box-shadow: 0 4px 12px rgba(0,0,0,.2); }
-  #toast.error { background: var(--bad); }
+  #toast.error { background: #d93025; }
   #loading { position: fixed; top: 0; left: 0; right: 0; height: 3px; background: var(--primary); z-index: 200;
     animation: load 1s infinite linear; transform-origin: left; }
   @keyframes load { 0% { transform: scaleX(0); } 100% { transform: scaleX(1); } }
@@ -90,18 +109,18 @@
   .scanner { width: 100%; max-width: 420px; margin: 0 auto; border-radius: var(--radius); overflow: hidden; background: #000; }
   .resultado { position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column; align-items: center;
     justify-content: center; color: #fff; text-align: center; padding: 24px; cursor: pointer; }
-  .resultado.ok { background: var(--ok); }
-  .resultado.bad { background: var(--bad); }
+  .resultado.ok { background: #1e8e3e; }
+  .resultado.bad { background: #d93025; }
   .resultado .icono { font-size: 90px; line-height: 1; }
   .resultado .msg { font-size: 26px; font-weight: 700; margin: 12px 0; }
   .resultado .det { font-size: 18px; opacity: .95; }
   .contador { font-size: 14px; color: var(--muted); text-align: center; margin-top: 8px; }
 
-  .lista-personas { max-height: 300px; overflow: auto; border: 1px solid #eaeef2; border-radius: 8px; padding: 6px; }
+  .lista-personas { max-height: 300px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; padding: 6px; }
   .lista-personas label { display: flex; gap: 8px; align-items: center; color: var(--text); font-size: 14px; padding: 4px; margin: 0; }
 
-  .modal-bg { position: fixed; inset: 0; background: rgba(0,0,0,.4); z-index: 60; display: flex; align-items: center; justify-content: center; padding: 16px; }
-  .modal { background: #fff; border-radius: var(--radius); padding: 18px; width: 100%; max-width: 520px; max-height: 90vh; overflow: auto; }
+  .modal-bg { position: fixed; inset: 0; background: var(--overlay); z-index: 60; display: flex; align-items: center; justify-content: center; padding: 16px; }
+  .modal { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 18px; width: 100%; max-width: 520px; max-height: 90vh; overflow: auto; }
   .modal .acciones { display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; }
 
   /* Impresión de tickets */
@@ -129,6 +148,8 @@
   .ticket .pie { font-size: 9px; margin-top: 2mm; }
   .ticket .reimp { font-size: 10px; font-weight: 700; }
 
+  .tema { min-width: 34px; }
+
   @media (max-width: 600px) {
     main { padding: 10px; }
     .card { padding: 12px; }
@@ -136,6 +157,17 @@
   }
 </style>
 
+  <script>
+    /* Tema: 'auto' (sigue al sistema), 'dark' o 'light'. Se aplica antes de pintar para que no parpadee. */
+    function aplicarTema() {
+      var t = 'auto'; try { t = localStorage.getItem('vt_tema') || 'auto'; } catch (e) {}
+      var oscuro = t === 'dark' || (t === 'auto' && window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches);
+      document.documentElement.setAttribute('data-theme', oscuro ? 'dark' : 'light');
+      return t;
+    }
+    aplicarTema();
+    if (window.matchMedia) matchMedia('(prefers-color-scheme: dark)').addEventListener('change', aplicarTema);
+  </script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
   <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 </head>
@@ -163,6 +195,7 @@
       <div class="topbar">
         <div class="org" id="orgNombre"></div>
         <div class="user" id="userInfo"></div>
+        <button class="btn sec small tema" id="btnTema" type="button"></button>
         <button class="btn sec small" id="btnPin" type="button">PIN</button>
         <button class="btn sec small" id="btnSalir" type="button">Salir</button>
       </div>
@@ -497,6 +530,20 @@ $('#loginForm').addEventListener('submit', async (ev) => {
 });
 
 $('#btnSalir').onclick = () => cerrarSesion(false);
+
+const TEMAS = { auto: ['🌓', 'Tema: automático (según el sistema)'], dark: ['🌙', 'Tema: oscuro'], light: ['☀️', 'Tema: claro'] };
+function pintarBotonTema(t) {
+  $('#btnTema').textContent = TEMAS[t][0];
+  $('#btnTema').title = TEMAS[t][1] + ' · tocá para cambiar';
+}
+pintarBotonTema(aplicarTema());
+$('#btnTema').onclick = () => {
+  const orden = ['auto', 'dark', 'light'];
+  const sig = orden[(orden.indexOf(store.get('vt_tema') || 'auto') + 1) % orden.length];
+  store.set('vt_tema', sig);
+  pintarBotonTema(aplicarTema());
+  toast(TEMAS[sig][1]);
+};
 $('#btnPin').onclick = async () => {
   const r = await modal('Cambiar mi PIN',
     `<div class="field"><label>PIN actual</label><input name="actual" type="password" inputmode="numeric"></div>
