@@ -137,14 +137,17 @@
   .ticket img.logo { display: block; margin: 0 auto; height: auto; max-width: 100%; }
   .ticket .org { font-weight: 700; font-size: 13px; margin: 1mm 0; }
   .ticket .tipo { font-size: 22px; font-weight: 800; letter-spacing: .04em; margin: 2mm 0 1mm; border-top: 1px dashed #000; border-bottom: 1px dashed #000; padding: 1mm 0; }
+  /* Cuerpo: QR a la izquierda y los datos al costado, así el QR no suma largo al ticket. */
+  .ticket .cuerpo { display: flex; align-items: center; gap: 2mm; margin: 1mm 0; text-align: left; }
+  .ticket .col-qr { flex: none; display: flex; flex-direction: column; align-items: center; }
+  .ticket .datos { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .ticket .qr svg { width: var(--qr-mm, 18mm); height: var(--qr-mm, 18mm); display: block; }
+  .ticket .codigo { font-family: "Courier New", monospace; font-size: 9px; font-weight: 700; white-space: nowrap; }
   .ticket .fecha { font-size: 16px; font-weight: 700; }
   .ticket .franja { font-size: 13px; }
-  .ticket .persona { font-size: 15px; font-weight: 700; margin-top: 2mm; }
+  .ticket .persona { font-size: 15px; font-weight: 700; margin-top: 1mm; }
   .ticket .grupo { font-size: 12px; }
-  .ticket .qr { display: flex; justify-content: center; margin: 2mm 0; }
-  .ticket .qr svg { width: 38mm; height: 38mm; display: block; }
-  .ticket .codigo { font-family: "Courier New", monospace; font-size: 13px; font-weight: 700; }
-  .ticket .comedores { font-size: 15px; font-weight: 700; margin-top: 1mm; }
+  .ticket .comedores { font-size: 14px; font-weight: 700; margin-top: 1mm; }
   .ticket .pie { font-size: 9px; margin-top: 2mm; }
   .ticket .reimp { font-size: 10px; font-weight: 700; }
 
@@ -168,7 +171,7 @@
     aplicarTema();
     if (window.matchMedia) matchMedia('(prefers-color-scheme: dark)').addEventListener('change', aplicarTema);
   </script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
   <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 </head>
 <body>
@@ -414,13 +417,19 @@ function ticketHtml(t, i, c = APP.config) {
     ${c.logoUrl && c.logoEscala > 0 ? `<img class="logo" src="${esc(c.logoUrl)}" alt="" style="width:${Number(c.logoEscala)}%">` : ''}
     <div class="org">${esc(c.orgNombre)}</div>
     <div class="tipo">${esc(String(t.tipo).toUpperCase())}</div>
-    <div class="fecha">${esc(t.fecha)}</div>
-    <div class="franja">Horario: ${esc(t.franja)}</div>
-    ${t.persona ? `<div class="persona">${esc(t.persona)}</div>` : ''}
-    <div class="grupo">${esc(t.grupo)}</div>
-    <div class="qr" id="qr${i}"></div>
-    <div class="codigo">${esc(t.codigo)}</div>
-    <div class="comedores">${esc(t.comedores)}</div>
+    <div class="cuerpo">
+      <div class="col-qr">
+        <div class="qr" id="qr${i}"></div>
+        <div class="codigo">${esc(t.codigo)}</div>
+      </div>
+      <div class="datos">
+        <div class="fecha">${esc(t.fecha)}</div>
+        <div class="franja">Horario: ${esc(t.franja)}</div>
+        ${t.persona ? `<div class="persona">${esc(t.persona)}</div>` : ''}
+        <div class="grupo">${esc(t.grupo)}</div>
+        <div class="comedores">${esc(t.comedores)}</div>
+      </div>
+    </div>
     ${t.reimpresion ? '<div class="reimp">** REIMPRESIÓN **</div>' : ''}
     <div class="pie">${esc(c.ticketPie)}</div>
   </div>`;
@@ -428,11 +437,14 @@ function ticketHtml(t, i, c = APP.config) {
 
 /**
  * QR como SVG vectorial: cada módulo es un cuadrado exacto, así la térmica lo imprime nítido
- * (un canvas estirado deja bordes borrosos). Usa qrcodejs solo para calcular la matriz.
+ * (un canvas estirado deja bordes borrosos). Usa qrcode-generator solo para calcular la matriz.
+ * Los códigos (V0000123-1A2B3C4D) van en modo alfanumérico: entran en un QR versión 1 (21×21),
+ * el más chico posible, en vez del 25×25 que sale en modo byte.
  */
 function qrSvg(texto) {
-  const tmp = document.createElement('div');
-  const m = new QRCode(tmp, { text: texto, width: 1, height: 1, correctLevel: QRCode.CorrectLevel.M })._oQRCode;
+  const m = qrcode(0, 'M');
+  m.addData(texto, /^[0-9A-Z $%*+\-.\/:]+$/.test(texto) ? 'Alphanumeric' : 'Byte');
+  m.make();
   const n = m.getModuleCount(), borde = 4; // zona blanca de 4 módulos que pide el estándar
   let d = '';
   for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (m.isDark(r, c)) d += `M${c + borde} ${r + borde}h1v1h-1z`;
@@ -443,9 +455,10 @@ function qrSvg(texto) {
 
 function imprimirTickets(tickets, cfg = APP.config) {
   if (!tickets || !tickets.length) return;
-  if (!window.QRCode) { toast('No se pudo cargar el generador de QR. Revisá la conexión.', true); return; }
+  if (!window.qrcode) { toast('No se pudo cargar el generador de QR. Revisá la conexión.', true); return; }
   const area = $('#printArea');
   area.style.setProperty('--ticket-w', ((cfg.anchoTicket || 80) - 8) + 'mm');
+  area.style.setProperty('--qr-mm', (cfg.qrTamano || 18) + 'mm');
   area.innerHTML = tickets.map((t, i) => ticketHtml(t, i, cfg)).join('');
   tickets.forEach((t, i) => { document.getElementById('qr' + i).innerHTML = qrSvg(t.qr || t.codigo); });
   const imgs = $$('img.logo', area);
@@ -1155,7 +1168,7 @@ function formHtml(campos, valores) {
         </div><input type="hidden" name="${c.name}"></div>`;
     }
     if (c.type === 'range') {
-      return `<div class="field"><label>${esc(c.label)}: <b data-range-val="${c.name}">${esc(v)}%</b></label>
+      return `<div class="field"><label>${esc(c.label)}: <b data-range-val="${c.name}">${esc(v)}${esc(c.unidad || '%')}</b></label>
         <input name="${c.name}" type="range" min="${c.min}" max="${c.max}" step="1" value="${esc(v)}"></div>`;
     }
     return `<div class="field"><label>${esc(c.label)}</label><input name="${c.name}" type="${c.type || 'text'}" value="${esc(v)}" ${c.readonly ? 'readonly' : ''}></div>`;
@@ -1306,6 +1319,7 @@ RENDER.config = async (main) => {
     { name: 'ORG_NOMBRE', label: 'Nombre de la organización' },
     { name: 'LOGO_URL', label: 'URL del logo (imagen pública, idealmente en blanco y negro)' },
     { name: 'LOGO_ESCALA', label: 'Tamaño del logo (% del ancho del ticket, 0 = sin logo)', type: 'range', min: 0, max: 100, def: '60' },
+    { name: 'QR_TAMANO_MM', label: 'Tamaño del QR (mm de lado; más chico ahorra papel, si cuesta leerlo subilo)', type: 'range', min: 12, max: 35, def: '18', unidad: ' mm' },
     { name: 'TICKET_PIE', label: 'Texto al pie del ticket' },
     { name: 'ANCHO_TICKET', label: 'Ancho del papel', type: 'select', options: [{ v: '80', l: '80 mm' }, { v: '58', l: '58 mm' }] },
     { name: 'REQUIERE_ENTREGA_PARA_CANJE', label: 'Exigir que el voucher esté ENTREGADO para poder canjearlo', type: 'bool' },
@@ -1324,15 +1338,17 @@ RENDER.config = async (main) => {
   // Config del ticket tomada del formulario, para previsualizar e imprimir sin guardar.
   const cfgForm = () => {
     const v = n => $(`#cfForm [name="${n}"]`).value;
-    return Object.assign({}, APP.config, { orgNombre: v('ORG_NOMBRE'), logoUrl: v('LOGO_URL'), logoEscala: Number(v('LOGO_ESCALA')),
+    return Object.assign({}, APP.config, { orgNombre: v('ORG_NOMBRE'), logoUrl: v('LOGO_URL'), logoEscala: Number(v('LOGO_ESCALA')), qrTamano: Number(v('QR_TAMANO_MM')),
       ticketPie: v('TICKET_PIE'), anchoTicket: Number(v('ANCHO_TICKET')) || 80 });
   };
   const previa = () => {
     const cfg = cfgForm(), p = $('#cfPrevia');
     $('[data-range-val="LOGO_ESCALA"]').textContent = cfg.logoEscala + '%';
+    $('[data-range-val="QR_TAMANO_MM"]').textContent = cfg.qrTamano + ' mm';
     p.style.setProperty('--ticket-w', (cfg.anchoTicket - 8) + 'mm');
+    p.style.setProperty('--qr-mm', cfg.qrTamano + 'mm');
     p.innerHTML = ticketHtml(ejemplo, 'prev', cfg);
-    if (window.QRCode) $('#qrprev').innerHTML = qrSvg(ejemplo.codigo);
+    if (window.qrcode) $('#qrprev').innerHTML = qrSvg(ejemplo.codigo);
   };
   $('#cfForm').addEventListener('input', previa);
   previa();
