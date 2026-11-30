@@ -287,6 +287,10 @@ async function confirmar(titulo, texto, label, cls) {
   const r = await modal(titulo, `<p>${esc(texto)}</p>`, [{ id: 'no', label: 'Cancelar', cls: 'sec' }, { id: 'si', label: label || 'Confirmar', cls: cls || '' }]);
   return r.boton === 'si';
 }
+/** La reimpresión anula los tickets anteriores y genera códigos nuevos: se confirma antes. */
+function confirmarReimpresion(cuantos) {
+  return confirmar('Reimprimir', `Se anulan ${cuantos} y se imprimen tickets nuevos con otro código. Los tickets anteriores (y cualquier otro pendiente de la misma persona para ese día y comida) dejan de servir. ¿Continuar?`, 'Reimprimir');
+}
 async function pedirTexto(titulo, etiqueta, label, cls) {
   const r = await modal(titulo, `<div class="field"><label>${esc(etiqueta)}</label><textarea name="texto"></textarea></div>`,
     [{ id: 'no', label: 'Cancelar', cls: 'sec' }, { id: 'si', label: label || 'Aceptar', cls: cls || '' }]);
@@ -442,10 +446,12 @@ async function irA(id) {
   await Scanner.detener();
   LectorTeclado.desactivar();
   APP.view = id;
+  const nav = APP.navSeq = (APP.navSeq || 0) + 1;
   $$('#nav button').forEach(b => b.classList.toggle('active', b.dataset.id === id));
   const main = $('#main');
   main.innerHTML = '';
-  try { await RENDER[id](main); } catch (e) { toast(e.message, true); }
+  // Si el usuario cambió de pantalla mientras esta cargaba, sus errores (elementos ya borrados) se ignoran.
+  try { await RENDER[id](main); } catch (e) { if (nav === APP.navSeq) toast(e.message, true); }
 }
 
 async function recargarDatos() {
@@ -571,7 +577,8 @@ RENDER.emitir = async (main) => {
       <p class="muted" id="emYaTienen"></p>
     </div>
     <div class="field"><label>Observaciones</label><input id="emObs" maxlength="500"></div>
-    <div class="row"><div id="emTotal" class="muted" style="flex:1"></div><button class="btn" id="emBtn" type="button">Emitir e imprimir</button></div>
+    <div class="row"><div id="emTotal" class="muted" style="flex:1"></div><button class="btn" id="emBtn" type="button">Emitir e imprimir</button>
+      ${APP.user.entregaManual ? '<button class="btn" id="emBtnEntregar" type="button">Emitir, imprimir y entregar</button>' : ''}</div>
   </div>`;
 
   let personas = [], modo = pre.modalidad || 'PORTADOR';
@@ -641,16 +648,26 @@ RENDER.emitir = async (main) => {
   $('#emNinguno').onclick = () => { $$('#emPersonas label:not(.hidden) input').forEach(c => c.checked = false); actualizarTotal(); };
   if (pre.grupoId) await $('#emGrupo').onchange(); else actualizarTotal();
 
-  $('#emBtn').onclick = async () => {
+  const emitir = async (entregar) => {
     const g = grupoSel();
     if (!g) return toast('Elegí un grupo.', true);
     const n = total();
     if (!n) return toast('No hay vouchers para emitir.', true);
-    if (!await confirmar('Emitir vouchers', `Se van a emitir e imprimir ${n} voucher(s) ${modalidad() === 'NOMINATIVO' ? 'nominativos' : 'al portador'} de ${nomTipo($('#emTipo').value)} para ${g.nombre}. ¿Continuar?`, 'Emitir e imprimir')) return;
+    const texto = `Se van a emitir e imprimir ${n} voucher(s) ${modalidad() === 'NOMINATIVO' ? 'nominativos' : 'al portador'} de ${nomTipo($('#emTipo').value)} para ${g.nombre}`;
+    let recibe = null;
+    if (entregar) {
+      const r = await modal('Emitir, imprimir y entregar', `<p>${esc(texto)}, y quedan registrados como ENTREGADOS.</p>
+        <div class="field"><label>Recibe (persona o responsable)</label><input name="recibe" value="${esc(g.responsable || '')}"></div>`,
+        [{ id: 'no', label: 'Cancelar', cls: 'sec' }, { id: 'si', label: 'Emitir, imprimir y entregar' }]);
+      if (r.boton !== 'si') return;
+      recibe = r.datos.recibe.trim();
+      if (!recibe) return toast('Indicá quién recibe los vouchers.', true);
+    } else if (!await confirmar('Emitir vouchers', texto + '. ¿Continuar?', 'Emitir e imprimir')) return;
     const datos = {
       grupoId: g.grupoId, tipoId: $('#emTipo').value, fechaDesde: $('#emDesde').value, fechaHasta: $('#emHasta').value, modalidad: modalidad(),
       cantidad: $('#emCant').value, personaIds: $$('#emPersonas input:checked').map(c => c.value), observaciones: $('#emObs').value
     };
+    if (entregar) datos.entregarA = recibe;
     let r = await intentar(api('emitirLote', datos));
     if (r.requiereConfirmacion) {
       const m = await modal('Supera el cupo del área', `<p>Esta emisión pasa el cupo pedido más la tolerancia:</p><ul>${r.avisos.map(a => `<li>${esc(a)}</li>`).join('')}</ul>
@@ -659,10 +676,12 @@ RENDER.emitir = async (main) => {
       if (m.boton !== 'si') return;
       r = await intentar(api('emitirLote', Object.assign(datos, { confirmarExceso: true })));
     }
-    toast(`Lote ${r.loteId} emitido (${r.cantidad} vouchers).`);
+    toast(`Lote ${r.loteId} emitido (${r.cantidad} vouchers)` + (entregar ? `, ${r.entregados} entregados a ${recibe}.` : '.'));
     imprimirTickets(r.tickets);
     if (modalidad() === 'NOMINATIVO') marcarYaTienen();
   };
+  $('#emBtn').onclick = () => emitir(false);
+  if ($('#emBtnEntregar')) $('#emBtnEntregar').onclick = () => emitir(true);
 };
 
 /* ===================== Cupos del día ===================== */
@@ -711,7 +730,7 @@ RENDER.cupos = async (main) => {
       <div class="row" style="margin-bottom:10px">
         ${g.modalidad !== 'PORTADOR' && st.tipoId ? btnEmitir('NOMINATIVO', '+ Nominativos') : ''}
         ${g.modalidad !== 'NOMINATIVO' && st.tipoId ? btnEmitir('PORTADOR', '+ Al portador') : ''}
-        <button class="btn" id="cdImprimir" type="button">Imprimir seleccionados</button>
+        <button class="btn" id="cdImprimir" type="button">Reimprimir seleccionados</button>
         ${puedeEntregar ? '<button class="btn" id="cdEntregar" type="button">Marcar entregados</button>' : ''}
         <button class="btn danger" id="cdAnular" type="button">Anular</button>
       </div>
@@ -735,7 +754,8 @@ RENDER.cupos = async (main) => {
       irA('emitir');
     });
     $('#cdImprimir').onclick = async () => {
-      if (!sel().length) return toast('Elegí los vouchers a imprimir.', true);
+      if (!sel().length) return toast('Elegí los vouchers a reimprimir.', true);
+      if (!await confirmarReimpresion(sel().length + ' voucher(s)')) return;
       imprimirTickets(await intentar(api('reimprimir', { codigos: sel() })));
       recargar();
     };
@@ -832,6 +852,7 @@ async function verLote(loteId) {
     verLote(loteId);
   };
   $('#ldReimp').onclick = async () => {
+    if (!await confirmarReimpresion(sel().length ? sel().length + ' voucher(s)' : 'todos los vouchers pendientes del lote')) return;
     const t = await intentar(api('reimprimir', { loteId, voucherIds: sel() }));
     imprimirTickets(t);
     verLote(loteId);
@@ -991,7 +1012,12 @@ RENDER.buscar = async (main) => {
       const res = await intentar(api('entregarCodigo', v.codigo, recibe));
       toast(res.mensaje, !res.ok); buscar(v.codigo);
     };
-    $('#buReimp').onclick = async () => { imprimirTickets(await intentar(api('reimprimir', { codigos: [v.codigo] }))); buscar(v.codigo); };
+    $('#buReimp').onclick = async () => {
+      if (!await confirmarReimpresion('el voucher ' + v.codigo)) return;
+      const t = await intentar(api('reimprimir', { codigos: [v.codigo] }));
+      imprimirTickets(t);
+      $('#buCodigo').value = t[0].codigo; buscar(t[0].codigo);
+    };
     $('#buAnular').onclick = async () => {
       const motivo = await pedirTexto('Anular voucher ' + v.codigo, 'Motivo de anulación', 'Anular', 'danger');
       if (motivo === null) return;
