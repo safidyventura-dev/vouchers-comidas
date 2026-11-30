@@ -754,7 +754,9 @@ RENDER.cupos = async (main) => {
   const st = { fecha: store.get('vt_cupoFecha') || hoyISO(), tipoId: store.get('vt_cupoTipo') || (tipos[1] || tipos[0] || {}).tipoId || '' };
   if (st.fecha < hoyISO()) st.fecha = hoyISO();
   main.innerHTML = `<div class="card"><div class="row" style="justify-content:space-between;align-items:center"><h2>Cupos por área</h2>
-      <button class="btn" id="cuPegar" type="button">Pegar planilla de cupos</button></div>
+      <div class="row"><button class="btn" id="cuCargar" type="button">Cargar cupos</button>
+        <button class="btn sec" id="cuPegar" type="button">Pegar planilla</button>
+        <button class="btn" id="cuEmitir" type="button">Emitir pendientes</button></div></div>
     <div class="row">
       <div class="field"><label>Fecha</label><input id="cuFecha" type="date" value="${esc(st.fecha)}"></div>
       <div class="field"><label>Tipo de comida</label><select id="cuTipo">${opciones(tipos, 'tipoId', st.tipoId, 'Todos')}</select></div>
@@ -776,7 +778,7 @@ RENDER.cupos = async (main) => {
         <td class="num">${f.usados}</td><td class="num">${difTxt(f.diferencia)}</td><td>${badgeCupo(f.estado)}</td></tr>`).join('')}
       <tr><td><b>TOTAL</b></td><td class="num"><b>${t.cupo}</b></td><td class="num">${t.portador}</td><td class="num">${t.nominativos}</td>
         <td class="num"><b>${t.vigentes}</b></td><td class="num">${t.entregados}</td><td class="num">${t.usados}</td><td class="num">${difTxt(t.vigentes - t.cupo)}</td><td></td></tr>
-      </tbody></table></div>` : '<p class="muted">No hay cupos cargados ni vouchers emitidos para ese día. Usá "Pegar planilla de cupos".</p>';
+      </tbody></table></div>` : '<p class="muted">No hay cupos cargados ni vouchers emitidos para ese día. Usá "Cargar cupos" o "Pegar planilla".</p>';
     $$('#cuTabla [data-g]').forEach(tr => tr.onclick = () => verArea(tr.dataset.g));
   };
 
@@ -855,6 +857,122 @@ RENDER.cupos = async (main) => {
     const res = await intentar(api('importarCupos', { fechaDesde: r.datos.desde, fechaHasta: r.datos.hasta, tipoId: r.datos.tipo, texto: r.datos.texto }));
     await modal('Cupos cargados', `<p>${res.areas} área(s), ${res.cargados} cupo(s) guardados.</p>${res.errores.length
       ? `<p><b>Revisar:</b></p><ul>${res.errores.map(e => `<li>${esc(e)}</li>`).join('')}</ul><p class="muted">Las áreas tienen que existir en Catálogos › Grupos con el mismo nombre.</p>` : ''}`);
+    cargar();
+  };
+
+  // Cupo "global": todas las áreas del listado, con un mismo número para las tildadas y retoque por área.
+  $('#cuCargar').onclick = async () => {
+    const grupos = APP.grupos.filter(activo).sort((a, b) => String(a.nombre).localeCompare(String(b.nombre)));
+    if (!grupos.length) return toast('No hay áreas activas. Cargalas en Catálogos › Grupos.', true);
+    const pm = modal('Cargar cupos por área', `<div class="grid">
+        <div class="field"><label>Fecha desde</label><input name="desde" type="date" value="${esc(st.fecha)}"></div>
+        <div class="field"><label>Fecha hasta (opcional)</label><input name="hasta" type="date"></div>
+        <div class="field"><label>Tipo de comida</label><select name="tipo">${opciones(tipos, 'tipoId', st.tipoId || (tipos[0] || {}).tipoId)}</select></div></div>
+      <div class="row" style="align-items:flex-end">
+        <div class="field"><label>Filtrar áreas</label><input id="ccFiltro" placeholder="Nombre del área"></div>
+        <button class="btn sec small" id="ccTodos" type="button">Todas</button><button class="btn sec small" id="ccNinguno" type="button">Ninguna</button></div>
+      <div class="row" style="align-items:flex-end">
+        <div class="field" style="max-width:200px"><label>Mismo número para las tildadas</label><input id="ccNum" type="number" min="0"></div>
+        <button class="btn sec small" id="ccAplicar" type="button" style="margin-bottom:10px">Aplicar</button></div>
+      <div class="lista-personas" id="ccLista">${grupos.map(g => `<label data-n="${esc(g.nombre.toLowerCase())}">
+        <input type="checkbox" class="ccSel" value="${esc(g.grupoId)}"> <span style="flex:1">${esc(g.nombre)}</span>
+        <input type="number" min="0" name="cupo_${esc(g.grupoId)}" data-g="${esc(g.grupoId)}" style="width:90px" placeholder="—"></label>`).join('')}</div>
+      <p class="muted">Vacío = no se cambia. 0 = el área no pidió comidas. Se precarga el cupo actual de la fecha desde.</p>
+      <p id="ccTotal" class="muted"></p>`,
+      [{ id: 'no', label: 'Cancelar', cls: 'sec' }, { id: 'si', label: 'Guardar cupos' }]);
+    const root = $('#modalRoot');
+    const inputs = $$('#ccLista input[data-g]', root);
+    const total = () => { $('#ccTotal').textContent = 'Total: ' + inputs.reduce((s, i) => s + (Number(i.value) || 0), 0) + ' comidas por día'; };
+    const precargar = async () => {
+      const f = $('[name=desde]', root).value, t = $('[name=tipo]', root).value;
+      inputs.forEach(i => i.value = '');
+      if (f && t) {
+        const r = await intentar(api('estadoCupos', f, t));
+        if (!$('#ccLista')) return; // el modal se cerró mientras cargaba
+        const cupos = {}; r.filas.forEach(x => { if (x.cupo != null) cupos[x.grupoId] = x.cupo; });
+        inputs.forEach(i => { if (i.dataset.g in cupos) i.value = cupos[i.dataset.g]; });
+      }
+      total();
+    };
+    const visibles = () => $$('#ccLista label', root).filter(l => !l.classList.contains('hidden'));
+    $('#ccFiltro').oninput = (e) => { const q = e.target.value.toLowerCase(); $$('#ccLista label', root).forEach(l => l.classList.toggle('hidden', q && l.dataset.n.indexOf(q) < 0)); };
+    $('#ccTodos').onclick = () => visibles().forEach(l => $('.ccSel', l).checked = true);
+    $('#ccNinguno').onclick = () => visibles().forEach(l => $('.ccSel', l).checked = false);
+    $('#ccAplicar').onclick = () => {
+      const n = $('#ccNum').value;
+      if (n === '' || Number(n) < 0) return toast('Poné el número a aplicar.', true);
+      const sel = $$('.ccSel:checked', root);
+      if (!sel.length) return toast('Tildá las áreas a las que querés aplicarlo.', true);
+      sel.forEach(c => $('input[data-g]', c.closest('label')).value = n);
+      total();
+    };
+    $('#ccLista').oninput = total;
+    $('[name=desde]', root).onchange = precargar;
+    $('[name=tipo]', root).onchange = precargar;
+    precargar();
+
+    const r = await pm;
+    if (r.boton !== 'si') return;
+    const cupos = Object.keys(r.datos).filter(k => k.startsWith('cupo_') && r.datos[k] !== '')
+      .map(k => ({ grupoId: k.substring(5), cantidad: r.datos[k] }));
+    if (!cupos.length) return toast('No pusiste cantidades.', true);
+    const res = await intentar(api('guardarCuposVarios', { fechaDesde: r.datos.desde, fechaHasta: r.datos.hasta, tipoId: r.datos.tipo, cupos }));
+    toast(`${res.areas} área(s), ${res.cargados} cupo(s) guardados.`);
+    $('#cuFecha').value = r.datos.desde; $('#cuTipo').value = r.datos.tipo;
+    cargar();
+  };
+
+  // Emite e imprime de una vez lo pendiente (al portador) de las áreas tildadas, con la cantidad editable.
+  $('#cuEmitir').onclick = async () => {
+    if (!st.tipoId) return toast('Elegí un tipo de comida (no "Todos") para emitir los pendientes.', true);
+    if (st.fecha < hoyISO()) return toast('No se pueden emitir vouchers para fechas pasadas.', true);
+    const est = await intentar(api('estadoCupos', st.fecha, st.tipoId));
+    const tol = est.tolerancia;
+    const filas = est.filas.filter(f => f.cupo != null && f.cupo - f.vigentes > 0).map(f => {
+      const g = APP.grupos.find(x => x.grupoId === f.grupoId) || {};
+      return Object.assign({}, f, { pendiente: f.cupo - f.vigentes, nominativo: g.modalidad === 'NOMINATIVO' || !activo(g) });
+    });
+    if (!filas.length) return toast('No hay áreas con cupo pendiente para ese día y tipo.', true);
+    const pm = modal(`Emitir pendientes · ${fechaLeg(st.fecha)} · ${nomTipo(st.tipoId)}`, `<p class="muted">Vouchers al portador por lo que falta del cupo de cada área. Podés cambiar la cantidad o destildar áreas.</p>
+      <div class="table-wrap"><table><thead><tr><th></th><th>Área</th><th class="num">Cupo</th><th class="num">Vigentes</th><th class="num">A emitir</th></tr></thead><tbody>
+      ${filas.map(f => `<tr data-g="${esc(f.grupoId)}" data-cupo="${f.cupo}" data-vig="${f.vigentes}"><td>${f.nominativo ? '' : `<input type="checkbox" class="epSel" checked>`}</td>
+        <td>${esc(f.nombre)}${f.nominativo ? '<div class="muted">Nominativo: emitilo desde el área</div>' : ''}</td><td class="num">${f.cupo}</td><td class="num">${f.vigentes}</td>
+        <td class="num">${f.nominativo ? '<span class="muted">' + f.pendiente + '</span>' : `<input type="number" min="1" class="epCant" value="${f.pendiente}" style="width:80px">`}</td></tr>`).join('')}
+      </tbody></table></div><p id="epTotal"></p>`,
+      [{ id: 'no', label: 'Cancelar', cls: 'sec' }, { id: 'si', label: 'Emitir e imprimir' }]);
+    const root = $('#modalRoot');
+    let items = [];
+    const leer = () => {
+      items = []; let exceden = 0;
+      $$('tr[data-g]', root).forEach(tr => {
+        const c = $('.epSel', tr), n = $('.epCant', tr);
+        if (!c) return;
+        const cant = Number(n.value) || 0;
+        const excede = c.checked && Number(tr.dataset.vig) + cant > Number(tr.dataset.cupo) + tol;
+        n.style.color = excede ? '#d93025' : '';
+        if (excede) exceden++;
+        if (c.checked && cant > 0) items.push({ grupoId: tr.dataset.g, cantidad: cant });
+      });
+      $('#epTotal').innerHTML = `Total: <b>${items.reduce((s, i) => s + i.cantidad, 0)}</b> voucher(s) en ${items.length} área(s)` +
+        (exceden ? ` · <span style="color:#d93025">${exceden} pasan el cupo + tolerancia (±${tol})</span>` : '');
+    };
+    root.querySelector('tbody').oninput = leer;
+    root.querySelector('tbody').onchange = leer;
+    leer();
+    const r = await pm;
+    if (r.boton !== 'si') return;
+    if (!items.length) return toast('No hay áreas tildadas con cantidad.', true);
+    const datos = { fecha: st.fecha, tipoId: st.tipoId, items };
+    let res = await intentar(api('emitirVarios', datos));
+    if (res.requiereConfirmacion) {
+      const m = await modal('Supera el cupo del área', `<p>Esta emisión pasa el cupo pedido más la tolerancia:</p><ul>${res.avisos.map(a => `<li>${esc(a)}</li>`).join('')}</ul>
+        <p class="muted">Si seguís, esos lotes quedan marcados "[Excede cupo]".</p>`,
+        [{ id: 'no', label: 'Cancelar', cls: 'sec' }, { id: 'si', label: 'Emitir igual', cls: 'danger' }]);
+      if (m.boton !== 'si') return;
+      res = await intentar(api('emitirVarios', Object.assign(datos, { confirmarExceso: true })));
+    }
+    toast(`${res.lotes.length} lote(s) emitidos (${res.cantidad} vouchers).`);
+    imprimirTickets(res.tickets);
     cargar();
   };
   await cargar();
