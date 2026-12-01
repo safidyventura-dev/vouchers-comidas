@@ -112,6 +112,8 @@
   .resultado.ok { background: #1e8e3e; }
   .resultado.bad { background: #d93025; }
   .resultado.pend { background: #1a73e8; cursor: default; }
+  .resultado.warn { background: #b06000; }
+  .aviso-modo { border-left: 4px solid var(--warn); background: rgba(249, 171, 0, .14); padding: 8px 12px; border-radius: 8px; margin-bottom: 12px; }
   .resultado .icono { font-size: 90px; line-height: 1; }
   .resultado .msg { font-size: 26px; font-weight: 700; margin: 12px 0; }
   .resultado .det { font-size: 18px; opacity: .95; }
@@ -1118,13 +1120,26 @@ RENDER.entregar = async (main) => {
 RENDER.canje = async (main) => {
   const esComedor = APP.user.rol === 'COMEDOR';
   const comedorGuardado = store.get('vt_comedor') || '';
+  // NORMAL canjea en horario; FUERA_HORARIO canjea vouchers de hoy sin controlar la franja (tickets
+  // juntados durante el servicio); CONTROL solo verifica y cuenta, sin registrar nada.
+  // Siempre arranca en NORMAL, así nadie canjea fuera de horario sin darse cuenta.
+  const MODOS = {
+    NORMAL: { tab: 'Canje', boton: 'Canjear', aviso: '' },
+    FUERA_HORARIO: { tab: 'Fuera de horario', boton: 'Canjear',
+      aviso: 'Registra canjes de vouchers de <b>hoy</b> sin controlar el horario de la comida.' },
+    CONTROL: { tab: 'Control', boton: 'Verificar',
+      aviso: 'Solo verifica y cuenta los vouchers de hoy: <b>no registra canjes</b>.' }
+  };
+  let modo = 'NORMAL';
   main.innerHTML = `<div class="card"><h2>Canje de vouchers</h2>
     ${esComedor ? `<p><b>Comedor:</b> ${esc(nomComedor(APP.user.comedorId))}</p>` :
       `<div class="field"><label>Comedor desde el que canjeás</label><select id="caComedor">${opciones(APP.comedores.filter(activo), 'comedorId', comedorGuardado, 'Elegí…')}</select></div>`}
+    <div class="tabs" id="caModos">${Object.keys(MODOS).map(k => `<button type="button" data-modo="${k}">${MODOS[k].tab}</button>`).join('')}</div>
+    <div id="caAviso" class="aviso-modo hidden"></div>
     <div id="caPendiente"></div>
     <button class="btn big" id="caScan" type="button">Activar cámara</button>
     <div id="caLector" class="scanner" style="margin-top:12px"></div>
-    <div class="contador" id="caCont">Canjes en esta sesión: 0</div>
+    <div class="contador" id="caCont"></div>
     <p class="muted" style="margin:8px 0 0">Con lector de códigos (USB o Bluetooth): escaneá directamente, sin tocar nada.</p>
     <div class="row" style="margin-top:12px"><div class="field"><label>Código manual</label><input id="caCodigo" placeholder="V0000001-ABCD1234" autocapitalize="characters"></div>
       <div class="field" style="flex:0"><button class="btn sec" id="caManual" type="button">Canjear</button></div></div>
@@ -1134,49 +1149,93 @@ RENDER.canje = async (main) => {
 
   let n = 0;
   const log = [];
+  const conteo = { CANJEADO: 0, SIN_CANJEAR: 0, PROBLEMA: 0 };
+  let contados = new Set(); // vouchers ya contados en este control (un ticket repetido no suma dos veces)
   const comedorId = () => esComedor ? APP.user.comedorId : $('#caComedor').value;
   if (!esComedor) $('#caComedor').onchange = () => store.set('vt_comedor', $('#caComedor').value);
 
+  const actualizarContador = () => {
+    const el = $('#caCont');
+    if (modo !== 'CONTROL') { el.textContent = `Canjes en esta sesión: ${n}`; return; }
+    const total = conteo.CANJEADO + conteo.SIN_CANJEAR + conteo.PROBLEMA;
+    el.innerHTML = `<b>Control: ${total}</b> · ✔ Canjeados ${conteo.CANJEADO} · ⚠ Sin canjear ${conteo.SIN_CANJEAR} · ✖ Con problema ${conteo.PROBLEMA}
+      <br><button class="btn sec small" id="caReiniciar" type="button" style="margin-top:6px">Reiniciar conteo</button>`;
+    $('#caReiniciar').onclick = async () => {
+      const r = await modal('Reiniciar conteo', '<p>Se pone el conteo en cero. Los vouchers no cambian.</p>',
+        [{ id: 'no', label: 'Cancelar', cls: 'sec' }, { id: 'si', label: 'Reiniciar' }]);
+      if (r.boton !== 'si') return;
+      Object.keys(conteo).forEach(k => conteo[k] = 0);
+      contados = new Set();
+      actualizarContador();
+    };
+  };
+  const setModo = (k) => {
+    modo = k;
+    $$('#caModos button').forEach(b => b.classList.toggle('active', b.dataset.modo === k));
+    $('#caAviso').innerHTML = MODOS[k].aviso;
+    $('#caAviso').classList.toggle('hidden', !MODOS[k].aviso);
+    $('#caManual').textContent = MODOS[k].boton;
+    actualizarContador();
+  };
+  $$('#caModos button').forEach(b => b.onclick = () => setModo(b.dataset.modo));
+  setModo('NORMAL');
+
+  const ICONOS = { ok: '✔', warn: '⚠', bad: '✖' };
   const mostrar = (r) => {
     const el = $('#caResultado');
     const v = r.voucher;
-    el.className = 'resultado ' + (r.ok ? 'ok' : 'bad');
+    const clase = r.clase || (r.ok ? 'ok' : 'bad');
+    el.className = 'resultado ' + clase;
     mostrar.desde = Date.now();
-    el.innerHTML = `<div class="icono">${r.ok ? '✔' : '✖'}</div><div class="msg">${esc(r.mensaje)}</div>
+    el.innerHTML = `<div class="icono">${ICONOS[clase]}</div><div class="msg">${esc(r.mensaje)}</div>
       ${v ? `<div class="det">${esc(v.tipo)} · ${esc(v.fecha)}<br>${v.persona ? '<b>' + esc(v.persona) + '</b><br>' : ''}${esc(v.grupo)}<br><small>${esc(v.codigo)}</small></div>` : ''}
       <p style="margin-top:24px;opacity:.8">Tocá para continuar</p>`;
-    beep(r.ok);
+    beep(clase === 'ok');
     const cerrar = () => el.classList.add('hidden');
     el.onclick = cerrar;
     clearTimeout(mostrar.t);
-    mostrar.t = setTimeout(cerrar, r.ok ? 1500 : 5000);
-    log.unshift(`${r.ok ? '✔' : '✖'} ${new Date().toLocaleTimeString().substring(0, 5)} · ${v ? v.codigo + ' · ' + v.tipo + (v.persona ? ' · ' + v.persona : '') : ''} — ${r.mensaje}`);
+    mostrar.t = setTimeout(cerrar, clase === 'ok' ? 1500 : 5000);
+    log.unshift(`${ICONOS[clase]} ${new Date().toLocaleTimeString().substring(0, 5)} · ${r.modo === 'CONTROL' ? 'Control · ' : ''}${v ? v.codigo + ' · ' + v.tipo + (v.persona ? ' · ' + v.persona : '') : ''} — ${r.mensaje}`);
     $('#caLog').innerHTML = log.slice(0, 30).map(esc).join('<br>');
   };
 
   // Cartel inmediato mientras responde el servidor. Si había un resultado en pantalla, se deja
   // ver al menos un instante antes de taparlo con el siguiente escaneo.
-  const validando = async (codigo) => {
+  const validando = async (codigo, m) => {
     const falta = 900 - (Date.now() - (mostrar.desde || 0));
     if (falta > 0) await new Promise(r => setTimeout(r, falta));
     const el = $('#caResultado');
     clearTimeout(mostrar.t);
     el.className = 'resultado pend';
     el.onclick = null;
-    el.innerHTML = `<div class="icono">⏳</div><div class="msg">Validando…</div><div class="det"><small>${esc(codigo)}</small></div>`;
+    el.innerHTML = `<div class="icono">⏳</div><div class="msg">${m === 'CONTROL' ? 'Verificando…' : 'Validando…'}</div><div class="det"><small>${esc(codigo)}</small></div>`;
+  };
+
+  /** En control, clasifica para el conteo y marca los tickets repetidos. */
+  const contar = (r, codigo) => {
+    const clave = r.voucher ? r.voucher.voucherId : codigo;
+    if (contados.has(clave)) return Object.assign({}, r, { clase: 'warn', mensaje: 'YA CONTADO en este control' });
+    contados.add(clave);
+    conteo[r.categoria]++;
+    return Object.assign({}, r, { clase: { CANJEADO: 'ok', SIN_CANJEAR: 'warn', PROBLEMA: 'bad' }[r.categoria] });
   };
 
   const procesar = async (txt) => {
     if (!comedorId()) { beep(false); return toast('Elegí el comedor.', true); }
     const codigo = extraerCodigo(txt);
-    const pedido = api('canjear', codigo, comedorId()); // sale ya; solo el cartel espera su turno
+    const m = modo; // el modo vigente al momento de leer
+    const pedido = m === 'CONTROL' ? api('controlarVoucher', codigo, comedorId())
+      : api('canjear', codigo, comedorId(), m === 'FUERA_HORARIO' ? m : ''); // sale ya; solo el cartel espera su turno
     pedido.catch(() => {});
-    await validando(codigo);
+    await validando(codigo, m);
     try {
-      const r = await pedido;
-      if (r.ok) { n++; $('#caCont').textContent = `Canjes en esta sesión: ${n}`; }
+      let r = await pedido;
+      if (m === 'CONTROL') r = contar(r, codigo);
+      else if (r.ok) n++;
+      r.modo = m;
       mostrar(r);
-    } catch (e) { mostrar({ ok: false, mensaje: e.message }); }
+      actualizarContador();
+    } catch (e) { mostrar({ ok: false, mensaje: e.message, modo: m }); }
   };
 
   LectorTeclado.activar(procesar);
