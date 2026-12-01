@@ -113,6 +113,17 @@
   .resultado.bad { background: #d93025; }
   .resultado.pend { background: #1a73e8; cursor: default; }
   .resultado.warn { background: #b06000; }
+  .resultado .pie { margin-top: 24px; opacity: .8; }
+  /* Con la cámara prendida: panel abajo, la cámara queda visible arriba para encuadrar el siguiente */
+  .resultado.compacto { inset: auto 0 0 0; max-height: 42vh; padding: 14px 16px 18px; justify-content: flex-start;
+    border-radius: 16px 16px 0 0; box-shadow: 0 -4px 16px rgba(0, 0, 0, .3); }
+  .resultado.compacto .icono { font-size: 44px; }
+  .resultado.compacto .msg { font-size: 22px; margin: 6px 0; }
+  .resultado.compacto .det { font-size: 15px; }
+  .resultado.compacto .pie { display: none; }
+  .check-local { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; font-weight: 600; cursor: pointer; }
+  .conflictos { border: 2px solid var(--bad); border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; color: var(--bad); }
+  .conflictos ul { margin: 6px 0 8px 18px; padding: 0; color: var(--text); font-size: 14px; }
   .aviso-modo { border-left: 4px solid var(--warn); background: rgba(249, 171, 0, .14); padding: 8px 12px; border-radius: 8px; margin-bottom: 12px; }
   .resultado .icono { font-size: 90px; line-height: 1; }
   .resultado .msg { font-size: 26px; font-weight: 700; margin: 12px 0; }
@@ -245,6 +256,8 @@ function sumarDias(iso, n) {
   const d = new Date(p[0], p[1] - 1, p[2] + n);
   return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
 }
+/** HH:mm con dos dígitos, sin depender del formato regional del navegador. */
+function horaCorta(d) { return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); }
 function fechaLeg(iso) { return iso && /^\d{4}-\d{2}-\d{2}/.test(iso) ? iso.substring(8, 10) + '/' + iso.substring(5, 7) + '/' + iso.substring(0, 4) + iso.substring(10) : (iso || ''); }
 function badge(e) { return `<span class="badge b-${esc(e)}">${esc(e)}</span>`; }
 function activo(o) { return String(o.activo).toUpperCase() === 'TRUE'; }
@@ -380,6 +393,148 @@ const Despertador = {
 };
 // Al volver a la app (pantalla desbloqueada, otra pestaña) se despierta enseguida.
 document.addEventListener('visibilitychange', () => { if (Despertador.timer) Despertador.ping(); });
+
+/*
+ * ===================== Validación local del canje =====================
+ * Descarga los vouchers de hoy del comedor y decide al instante, sin esperar al servidor. Los
+ * canjes se guardan en el navegador (sobreviven a una recarga) y se envían en lote por detrás.
+ * Si el servidor rechaza alguno (lo usaron en otro lado en ese intervalo) queda como conflicto.
+ * Lo que no está en la precarga (emitido después, de otro comedor, código raro) se valida en línea.
+ */
+const CanjeLocal = {
+  datos: null, timer: null, comedorId: '',
+  usados: new Map(),   // codigo -> {t, comedorId}: canjeados en este dispositivo (se reaplican al recargar)
+  conflictos: [],
+  enviando: false, reintento: null, programado: null,
+  onCambio: () => {},
+
+  activo() { return store.get('vt_canjeLocal') === '1'; },
+  clavePend() { return 'vt_pend_' + (APP.user ? APP.user.usuario : ''); },
+  pendientes() { try { return JSON.parse(store.get(this.clavePend()) || '[]'); } catch (e) { return []; } },
+  guardarPend(l) { store.set(this.clavePend(), JSON.stringify(l)); },
+
+  /** Hora del servidor ('yyyy-MM-dd HH:mm:ss') calculada con el desfasaje medido al cargar. */
+  ahora() {
+    const d = new Date(Date.now() + (this.datos ? this.datos.offset : 0));
+    const p = n => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+  },
+
+  /** Lleva el texto leído al formato del código impreso (V0000001-ABCD1234), como el servidor. */
+  normalizar(txt) {
+    let s = String(txt || '').toUpperCase().replace(/\s+/g, '');
+    const m = s.match(/[?&]C=([^&#]+)/);
+    if (m) s = decodeURIComponent(m[1]);
+    const h = s.match(/V\d{7,}[^0-9A-Z]?[0-9A-F]{8}(?![0-9A-Z])/g);
+    if (!h) return '';
+    const x = h[h.length - 1];
+    return x.slice(0, -8).replace(/[^0-9A-Z]$/, '') + '-' + x.slice(-8);
+  },
+
+  async cargar() {
+    const d = await llamarServidor('precargaCanje', [APP.token, this.comedorId]);
+    const [f, h] = d.ahora.split(' '), fp = f.split('-').map(Number), hp = h.split(':').map(Number);
+    const offset = new Date(fp[0], fp[1] - 1, fp[2], hp[0], hp[1], hp[2]).getTime() - Date.now();
+    if (this.datos && this.datos.fecha !== d.fecha) this.usados.clear();
+    const porCodigo = new Map(d.vouchers.map(v => [v.codigo, v]));
+    this.pendientes().forEach(p => { if (!this.usados.has(p.codigo)) this.usados.set(p.codigo, p); });
+    this.usados.forEach((u, codigo) => {
+      const v = porCodigo.get(codigo);
+      if (v && v.estado !== 'USADO') Object.assign(v, { estado: 'USADO', usadoEn: u.t, comedorUso: u.comedorId });
+    });
+    this.datos = { fecha: d.fecha, comedorId: d.comedorId, requiereEntrega: d.requiereEntrega, offset, porCodigo, cargadoEn: Date.now() };
+    this.onCambio();
+  },
+  iniciar(comedorId) {
+    this.detener();
+    this.comedorId = comedorId;
+    const recargar = () => this.cargar().catch(e => { this.error = e.message; this.onCambio(); });
+    this.error = '';
+    recargar();
+    this.timer = setInterval(recargar, 2 * 60 * 1000);
+  },
+  detener() { clearInterval(this.timer); this.timer = null; this.datos = null; },
+
+  /**
+   * Decide al instante. Devuelve null si no puede (sin precarga, otro día o voucher que no está):
+   * en ese caso se valida en línea. modo: NORMAL, FUERA_HORARIO o CONTROL.
+   */
+  evaluar(txt, modo) {
+    const d = this.datos;
+    if (!d) return null;
+    const ahora = this.ahora();
+    if (ahora.substring(0, 10) !== d.fecha) { this.cargar().catch(() => {}); return null; }
+    const v = d.porCodigo.get(this.normalizar(txt));
+    if (!v) return null;
+    const voucher = { voucherId: v.voucherId, codigo: v.codigo, tipo: v.tipo, fecha: v.fecha, grupo: v.grupo, persona: v.persona, nro: v.nro };
+    const sinEnviar = this.pendientes().some(p => p.codigo === v.codigo);
+    const hora = ahora.substring(11, 16);
+    let motivo = null;
+    if (v.estado === 'USADO') motivo = 'YA USADO el ' + fechaLeg(String(v.usadoEn).substring(0, 16)) + ' en ' + nomComedor(v.comedorUso);
+    else if (v.estado === 'ANULADO') motivo = 'ANULADO: ' + v.motivoAnulacion;
+    else if (v.estado === 'VENCIDO') motivo = 'VENCIDO (era válido el ' + v.fecha + ')';
+    else if (v.estado === 'IMPRESO' && d.requiereEntrega) motivo = 'NO ENTREGADO: el voucher no figura como entregado';
+    else if (!v.validoAca) motivo = 'COMEDOR NO VÁLIDO para este voucher';
+
+    if (modo === 'CONTROL') {
+      const res = (categoria, mensaje) => ({ ok: categoria === 'CANJEADO', categoria, mensaje, voucher });
+      if (v.estado === 'USADO') {
+        const h = String(v.usadoEn).substring(11, 16);
+        return v.comedorUso === d.comedorId ? res('CANJEADO', 'CANJEADO a las ' + h + (sinEnviar ? ' (sin enviar)' : ''))
+          : res('PROBLEMA', 'USADO EN OTRO COMEDOR: ' + nomComedor(v.comedorUso) + ' a las ' + h);
+      }
+      return motivo ? res('PROBLEMA', motivo) : res('SIN_CANJEAR', 'VÁLIDO, SIN CANJEAR');
+    }
+    if (!motivo && modo !== 'FUERA_HORARIO' && (hora < v.franjaDesde || hora > v.franjaHasta)) {
+      motivo = 'FUERA DE HORARIO: válido de ' + v.franjaDesde + ' a ' + v.franjaHasta;
+    }
+    if (motivo) return { ok: false, mensaje: motivo, voucher };
+    const p = { codigo: v.codigo, t: ahora, modo, comedorId: d.comedorId };
+    Object.assign(v, { estado: 'USADO', usadoEn: ahora, comedorUso: d.comedorId });
+    this.usados.set(v.codigo, p);
+    this.guardarPend(this.pendientes().concat([p]));
+    this.programarEnvio();
+    this.onCambio();
+    return { ok: true, mensaje: 'CANJE OK' + (modo === 'FUERA_HORARIO' ? ' (fuera de horario)' : ''), voucher };
+  },
+
+  /** Junta los canjes de los próximos instantes en un solo envío. */
+  programarEnvio(ms) {
+    clearTimeout(this.programado);
+    this.programado = setTimeout(() => this.enviar(), ms == null ? 400 : ms);
+  },
+  async enviar() {
+    if (this.enviando || !APP.token) return;
+    const pend = this.pendientes();
+    if (!pend.length) return;
+    this.enviando = true;
+    const comedor = pend[0].comedorId;
+    const lote = pend.filter(p => p.comedorId === comedor).slice(0, 100);
+    try {
+      const res = await llamarServidor('canjearVarios', [APP.token, comedor, lote.map(p => ({ codigo: p.codigo, t: p.t, modo: p.modo }))]);
+      const enviados = new Set(lote.map(p => p.codigo + '|' + p.t));
+      this.guardarPend(this.pendientes().filter(p => !enviados.has(p.codigo + '|' + p.t)));
+      const rechazados = res.map((r, i) => Object.assign({}, r, { t: lote[i].t })).filter(r => !r.ok);
+      if (rechazados.length) {
+        this.conflictos = rechazados.concat(this.conflictos).slice(0, 50);
+        beep(false); setTimeout(() => beep(false), 700);
+        toast(`⚠ El servidor rechazó ${rechazados.length} canje(s) hecho(s) sin conexión. Revisá la lista en Canje.`, true);
+      }
+      this.error = '';
+      this.enviando = false;
+      this.onCambio();
+      if (this.pendientes().length) this.programarEnvio(0);
+    } catch (e) {
+      this.enviando = false;
+      this.error = e.message;
+      this.onCambio();
+      if (e.message.indexOf('SESION_EXPIRADA') < 0) this.programarEnvio(10000); // sin conexión: reintenta
+    }
+  }
+};
+// Al cerrar o recargar con canjes sin enviar, el navegador pide confirmación.
+window.addEventListener('beforeunload', (e) => { if (CanjeLocal.pendientes().length) { e.preventDefault(); e.returnValue = ''; } });
+window.addEventListener('online', () => CanjeLocal.programarEnvio(0));
 
 /* ===================== Escáner QR ===================== */
 const Scanner = {
@@ -529,6 +684,7 @@ async function irA(id) {
   await Scanner.detener();
   LectorTeclado.desactivar();
   Despertador.detener();
+  CanjeLocal.detener();
   APP.view = id;
   const nav = APP.navSeq = (APP.navSeq || 0) + 1;
   $$('#nav button').forEach(b => b.classList.toggle('active', b.dataset.id === id));
@@ -565,6 +721,7 @@ function cerrarSesion(silencioso) {
   Scanner.detener();
   LectorTeclado.desactivar();
   Despertador.detener();
+  CanjeLocal.detener();
   $('#appView').classList.add('hidden');
   $('#loginView').classList.remove('hidden');
   $('#loginPin').value = '';
@@ -1136,6 +1293,9 @@ RENDER.canje = async (main) => {
       `<div class="field"><label>Comedor desde el que canjeás</label><select id="caComedor">${opciones(APP.comedores.filter(activo), 'comedorId', comedorGuardado, 'Elegí…')}</select></div>`}
     <div class="tabs" id="caModos">${Object.keys(MODOS).map(k => `<button type="button" data-modo="${k}">${MODOS[k].tab}</button>`).join('')}</div>
     <div id="caAviso" class="aviso-modo hidden"></div>
+    <label class="check-local"><input type="checkbox" id="caLocal"> ⚡ Validación local (más rápida)</label>
+    <div id="caLocalEstado" class="muted hidden" style="font-size:13px;margin:-4px 0 10px"></div>
+    <div id="caConflictos"></div>
     <div id="caPendiente"></div>
     <button class="btn big" id="caScan" type="button">Activar cámara</button>
     <div id="caLector" class="scanner" style="margin-top:12px"></div>
@@ -1152,7 +1312,41 @@ RENDER.canje = async (main) => {
   const conteo = { CANJEADO: 0, SIN_CANJEAR: 0, PROBLEMA: 0 };
   let contados = new Set(); // vouchers ya contados en este control (un ticket repetido no suma dos veces)
   const comedorId = () => esComedor ? APP.user.comedorId : $('#caComedor').value;
-  if (!esComedor) $('#caComedor').onchange = () => store.set('vt_comedor', $('#caComedor').value);
+
+  // Validación local: se recuerda por dispositivo. Los canjes pendientes de otra sesión se envían ya.
+  const pintarLocal = () => {
+    if (!$('#caLocalEstado')) return;
+    const L = CanjeLocal, pend = L.pendientes().length, el = $('#caLocalEstado');
+    el.classList.toggle('hidden', !L.activo() && !pend);
+    const hh = t => horaCorta(new Date(t));
+    el.innerHTML = !L.activo() ? '' : !comedorId() ? 'Elegí el comedor para descargar los vouchers de hoy.'
+      : L.datos ? `Local: ${L.datos.porCodigo.size} vouchers de hoy · actualizado ${hh(L.datos.cargadoEn)}`
+      : L.error ? `No se pudieron descargar los vouchers (${esc(L.error)}): se valida en línea.` : 'Descargando los vouchers de hoy…';
+    if (pend) el.innerHTML += `${L.activo() ? ' · ' : ''}<b>${pend} canje(s) sin enviar</b>${L.error && L.datos ? ' (sin conexión, se reintenta solo)' : ''}`;
+    $('#caConflictos').innerHTML = L.conflictos.length ? `<div class="conflictos"><b>⚠ El servidor rechazó ${L.conflictos.length} canje(s) hecho(s) en modo local</b>
+      <ul>${L.conflictos.map(c => `<li>${esc(c.t.substring(11, 16))} · ${esc(c.codigo)}${c.voucher ? ' · ' + esc(c.voucher.tipo) + (c.voucher.persona ? ' · ' + esc(c.voucher.persona) : ' · ' + esc(c.voucher.grupo)) : ''} — ${esc(c.mensaje)}</li>`).join('')}</ul>
+      <button class="btn sec small" id="caConflictosOk" type="button">Entendido</button></div>` : '';
+    if ($('#caConflictosOk')) $('#caConflictosOk').onclick = () => { CanjeLocal.conflictos = []; pintarLocal(); };
+  };
+  const arrancarLocal = () => {
+    if (CanjeLocal.activo() && comedorId()) CanjeLocal.iniciar(comedorId()); else CanjeLocal.detener();
+    pintarLocal();
+  };
+  CanjeLocal.onCambio = pintarLocal;
+  $('#caLocal').checked = CanjeLocal.activo();
+  $('#caLocal').onchange = async () => {
+    if ($('#caLocal').checked) {
+      const r = await modal('Validación local', `<p>El celular descarga los vouchers de hoy de este comedor y decide al instante, sin esperar al servidor. Los canjes se envían por detrás.</p>
+        <p>Si el mismo voucher se usa al mismo tiempo en otro comedor u otro dispositivo, el aviso llega unos segundos después, cuando la comida quizá ya se entregó.</p>`,
+        [{ id: 'no', label: 'Cancelar', cls: 'sec' }, { id: 'si', label: 'Activar' }]);
+      if (r.boton !== 'si') { $('#caLocal').checked = false; return; }
+    }
+    store.set('vt_canjeLocal', $('#caLocal').checked ? '1' : '0');
+    arrancarLocal();
+  };
+  if (!esComedor) $('#caComedor').onchange = () => { store.set('vt_comedor', $('#caComedor').value); arrancarLocal(); };
+  arrancarLocal();
+  CanjeLocal.programarEnvio(0);
 
   const actualizarContador = () => {
     const el = $('#caCont');
@@ -1181,21 +1375,23 @@ RENDER.canje = async (main) => {
   setModo('NORMAL');
 
   const ICONOS = { ok: '✔', warn: '⚠', bad: '✖' };
+  // Con la cámara prendida el resultado va en un panel abajo y deja ver la cámara para encuadrar el siguiente.
+  const claseCartel = (c) => 'resultado ' + c + (Scanner.inst && Scanner.inst.isScanning ? ' compacto' : '');
   const mostrar = (r) => {
     const el = $('#caResultado');
     const v = r.voucher;
     const clase = r.clase || (r.ok ? 'ok' : 'bad');
-    el.className = 'resultado ' + clase;
+    el.className = claseCartel(clase);
     mostrar.desde = Date.now();
     el.innerHTML = `<div class="icono">${ICONOS[clase]}</div><div class="msg">${esc(r.mensaje)}</div>
       ${v ? `<div class="det">${esc(v.tipo)} · ${esc(v.fecha)}<br>${v.persona ? '<b>' + esc(v.persona) + '</b><br>' : ''}${esc(v.grupo)}<br><small>${esc(v.codigo)}</small></div>` : ''}
-      <p style="margin-top:24px;opacity:.8">Tocá para continuar</p>`;
+      <p class="pie">Tocá para continuar</p>`;
     beep(clase === 'ok');
     const cerrar = () => el.classList.add('hidden');
     el.onclick = cerrar;
     clearTimeout(mostrar.t);
     mostrar.t = setTimeout(cerrar, clase === 'ok' ? 1500 : 5000);
-    log.unshift(`${ICONOS[clase]} ${new Date().toLocaleTimeString().substring(0, 5)} · ${r.modo === 'CONTROL' ? 'Control · ' : ''}${v ? v.codigo + ' · ' + v.tipo + (v.persona ? ' · ' + v.persona : '') : ''} — ${r.mensaje}`);
+    log.unshift(`${ICONOS[clase]} ${horaCorta(new Date())} · ${r.modo === 'CONTROL' ? 'Control · ' : ''}${v ? v.codigo + ' · ' + v.tipo + (v.persona ? ' · ' + v.persona : '') : ''} — ${r.mensaje}`);
     $('#caLog').innerHTML = log.slice(0, 30).map(esc).join('<br>');
   };
 
@@ -1206,7 +1402,7 @@ RENDER.canje = async (main) => {
     if (falta > 0) await new Promise(r => setTimeout(r, falta));
     const el = $('#caResultado');
     clearTimeout(mostrar.t);
-    el.className = 'resultado pend';
+    el.className = claseCartel('pend');
     el.onclick = null;
     el.innerHTML = `<div class="icono">⏳</div><div class="msg">${m === 'CONTROL' ? 'Verificando…' : 'Validando…'}</div><div class="det"><small>${esc(codigo)}</small></div>`;
   };
@@ -1224,6 +1420,17 @@ RENDER.canje = async (main) => {
     if (!comedorId()) { beep(false); return toast('Elegí el comedor.', true); }
     const codigo = extraerCodigo(txt);
     const m = modo; // el modo vigente al momento de leer
+    const local = CanjeLocal.activo() && CanjeLocal.comedorId === comedorId() ? CanjeLocal.evaluar(codigo, m) : null;
+    if (local) { // decidido en el dispositivo: sin cartel de espera (solo se deja ver un instante el anterior)
+      const falta = 600 - (Date.now() - (mostrar.desde || 0));
+      if (falta > 0) await new Promise(res => setTimeout(res, falta));
+      let r = m === 'CONTROL' ? contar(local, codigo) : local;
+      if (m !== 'CONTROL' && r.ok) n++;
+      r.modo = m;
+      mostrar(r);
+      actualizarContador();
+      return;
+    }
     const pedido = m === 'CONTROL' ? api('controlarVoucher', codigo, comedorId())
       : api('canjear', codigo, comedorId(), m === 'FUERA_HORARIO' ? m : ''); // sale ya; solo el cartel espera su turno
     pedido.catch(() => {});
@@ -1244,7 +1451,13 @@ RENDER.canje = async (main) => {
   $('#caCodigo').onkeydown = (e) => { if (e.key === 'Enter') $('#caManual').click(); };
   $('#caScan').onclick = async () => {
     if (!comedorId()) return toast('Elegí el comedor.', true);
-    try { await Scanner.iniciar('caLector', procesar); $('#caScan').classList.add('hidden'); }
+    try {
+      await Scanner.iniciar('caLector', procesar);
+      $('#caScan').classList.add('hidden');
+      // La cámara queda arriba, debajo del encabezado; los resultados salen en el panel de abajo.
+      const hdr = $('header');
+      window.scrollTo({ top: $('#caLector').getBoundingClientRect().top + window.scrollY - (hdr ? hdr.offsetHeight : 0) - 8, behavior: 'smooth' });
+    }
     catch (e) { toast('No se pudo abrir la cámara: ' + (e.message || e) + '. Usá el ingreso manual o abrí la app desde el link de GitHub Pages.', true); }
   };
 
