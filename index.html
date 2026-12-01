@@ -111,6 +111,7 @@
     justify-content: center; color: #fff; text-align: center; padding: 24px; cursor: pointer; }
   .resultado.ok { background: #1e8e3e; }
   .resultado.bad { background: #d93025; }
+  .resultado.pend { background: #1a73e8; cursor: default; }
   .resultado .icono { font-size: 90px; line-height: 1; }
   .resultado .msg { font-size: 26px; font-weight: 700; margin: 12px 0; }
   .resultado .det { font-size: 18px; opacity: .95; }
@@ -353,9 +354,34 @@ function beep(ok) {
   } catch (e) {}
 }
 
+/** Bip corto apenas se lee un código, antes de que responda el servidor. */
+function beepLectura() {
+  try {
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+    o.frequency.value = 1400; g.gain.value = .08;
+    o.connect(g); g.connect(audioCtx.destination);
+    o.start(); o.stop(audioCtx.currentTime + .04);
+    if (navigator.vibrate) navigator.vibrate(30);
+  } catch (e) {}
+}
+
+/*
+ * Mantiene despierto el servidor mientras la pantalla de canje está abierta: tras unos minutos
+ * sin uso, la primera llamada a Apps Script tarda varios segundos más.
+ */
+const Despertador = {
+  timer: null,
+  ping() { if (document.visibilityState === 'visible') llamarServidor('ping', []).catch(() => {}); },
+  iniciar() { this.detener(); this.ping(); this.timer = setInterval(() => this.ping(), 4 * 60 * 1000); },
+  detener() { clearInterval(this.timer); this.timer = null; }
+};
+// Al volver a la app (pantalla desbloqueada, otra pestaña) se despierta enseguida.
+document.addEventListener('visibilitychange', () => { if (Despertador.timer) Despertador.ping(); });
+
 /* ===================== Escáner QR ===================== */
 const Scanner = {
-  inst: null, ultimo: '', ultimoT: 0, ocupado: false,
+  inst: null, vistos: new Map(), cola: Promise.resolve(),
   async iniciar(elId, onCode) {
     await this.detener();
     if (!window.Html5Qrcode) throw new Error('No se pudo cargar el lector de QR. Usá el ingreso manual.');
@@ -365,10 +391,15 @@ const Scanner = {
       experimentalFeatures: { useBarCodeDetectorIfSupported: true } // lector nativo del navegador, más rápido
     });
     await this.inst.start({ facingMode: 'environment' }, { fps: 15, qrbox: { width: 240, height: 240 } }, async (txt) => {
+      // Cada QR se ignora mientras siga frente a la cámara (y hasta 4 s después), así no se
+      // canjea dos veces. Uno nuevo se encola: no se pierde aunque el anterior siga validándose.
       const ahora = Date.now();
-      if (this.ocupado || (txt === this.ultimo && ahora - this.ultimoT < 4000)) return;
-      this.ultimo = txt; this.ultimoT = ahora; this.ocupado = true;
-      try { await onCode(txt); } finally { this.ocupado = false; }
+      const repetido = ahora - (this.vistos.get(txt) || 0) < 4000;
+      this.vistos.set(txt, ahora);
+      if (this.vistos.size > 50) for (const [k, t] of this.vistos) if (ahora - t >= 4000) this.vistos.delete(k);
+      if (repetido) return;
+      beepLectura();
+      this.cola = this.cola.then(() => onCode(txt)).catch(() => {});
     }, () => {});
   },
   async detener() {
@@ -495,6 +526,7 @@ async function irA(id) {
   if (!puede(id)) id = VISTAS.find(v => puede(v.id)).id;
   await Scanner.detener();
   LectorTeclado.desactivar();
+  Despertador.detener();
   APP.view = id;
   const nav = APP.navSeq = (APP.navSeq || 0) + 1;
   $$('#nav button').forEach(b => b.classList.toggle('active', b.dataset.id === id));
@@ -530,6 +562,7 @@ function cerrarSesion(silencioso) {
   store.del('vt_token');
   Scanner.detener();
   LectorTeclado.desactivar();
+  Despertador.detener();
   $('#appView').classList.add('hidden');
   $('#loginView').classList.remove('hidden');
   $('#loginPin').value = '';
@@ -1108,6 +1141,7 @@ RENDER.canje = async (main) => {
     const el = $('#caResultado');
     const v = r.voucher;
     el.className = 'resultado ' + (r.ok ? 'ok' : 'bad');
+    mostrar.desde = Date.now();
     el.innerHTML = `<div class="icono">${r.ok ? '✔' : '✖'}</div><div class="msg">${esc(r.mensaje)}</div>
       ${v ? `<div class="det">${esc(v.tipo)} · ${esc(v.fecha)}<br>${v.persona ? '<b>' + esc(v.persona) + '</b><br>' : ''}${esc(v.grupo)}<br><small>${esc(v.codigo)}</small></div>` : ''}
       <p style="margin-top:24px;opacity:.8">Tocá para continuar</p>`;
@@ -1115,21 +1149,38 @@ RENDER.canje = async (main) => {
     const cerrar = () => el.classList.add('hidden');
     el.onclick = cerrar;
     clearTimeout(mostrar.t);
-    mostrar.t = setTimeout(cerrar, r.ok ? 2500 : 5000);
+    mostrar.t = setTimeout(cerrar, r.ok ? 1500 : 5000);
     log.unshift(`${r.ok ? '✔' : '✖'} ${new Date().toLocaleTimeString().substring(0, 5)} · ${v ? v.codigo + ' · ' + v.tipo + (v.persona ? ' · ' + v.persona : '') : ''} — ${r.mensaje}`);
     $('#caLog').innerHTML = log.slice(0, 30).map(esc).join('<br>');
   };
 
+  // Cartel inmediato mientras responde el servidor. Si había un resultado en pantalla, se deja
+  // ver al menos un instante antes de taparlo con el siguiente escaneo.
+  const validando = async (codigo) => {
+    const falta = 900 - (Date.now() - (mostrar.desde || 0));
+    if (falta > 0) await new Promise(r => setTimeout(r, falta));
+    const el = $('#caResultado');
+    clearTimeout(mostrar.t);
+    el.className = 'resultado pend';
+    el.onclick = null;
+    el.innerHTML = `<div class="icono">⏳</div><div class="msg">Validando…</div><div class="det"><small>${esc(codigo)}</small></div>`;
+  };
+
   const procesar = async (txt) => {
     if (!comedorId()) { beep(false); return toast('Elegí el comedor.', true); }
+    const codigo = extraerCodigo(txt);
+    const pedido = api('canjear', codigo, comedorId()); // sale ya; solo el cartel espera su turno
+    pedido.catch(() => {});
+    await validando(codigo);
     try {
-      const r = await api('canjear', extraerCodigo(txt), comedorId());
+      const r = await pedido;
       if (r.ok) { n++; $('#caCont').textContent = `Canjes en esta sesión: ${n}`; }
       mostrar(r);
     } catch (e) { mostrar({ ok: false, mensaje: e.message }); }
   };
 
   LectorTeclado.activar(procesar);
+  Despertador.iniciar();
   $('#caManual').onclick = () => { const c = $('#caCodigo').value; $('#caCodigo').value = ''; if (c) procesar(c); };
   $('#caCodigo').onkeydown = (e) => { if (e.key === 'Enter') $('#caManual').click(); };
   $('#caScan').onclick = async () => {
