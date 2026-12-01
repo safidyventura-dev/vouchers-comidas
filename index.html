@@ -148,6 +148,9 @@
   .ticket .persona { font-size: 15px; font-weight: 700; margin-top: 1mm; }
   .ticket .grupo { font-size: 12px; }
   .ticket .comedores { font-size: 14px; font-weight: 700; margin-top: 1mm; }
+  /* Número correlativo de los al portador (por área/día/comida): grande para contar lo entregado de un vistazo. */
+  .ticket .nro { flex: none; text-align: center; font-size: 30px; font-weight: 800; line-height: 1; border: 2px solid #000; border-radius: 2mm; padding: 1mm 1.5mm; min-width: 11mm; }
+  .ticket .nro small { display: block; font-size: 9px; font-weight: 700; }
   .ticket .pie { font-size: 9px; margin-top: 2mm; }
   .ticket .reimp { font-size: 10px; font-weight: 700; }
 
@@ -429,6 +432,7 @@ function ticketHtml(t, i, c = APP.config) {
         <div class="grupo">${esc(t.grupo)}</div>
         <div class="comedores">${esc(t.comedores)}</div>
       </div>
+      ${t.nro ? `<div class="nro"><small>N°</small>${esc(t.nro)}</div>` : ''}
     </div>
     ${t.reimpresion ? '<div class="reimp">** REIMPRESIÓN **</div>' : ''}
     <div class="pie">${esc(c.ticketPie)}</div>
@@ -1013,7 +1017,7 @@ async function verLote(loteId) {
       <span class="muted">Si no seleccionás ninguno, la acción aplica a todos los vouchers pendientes del lote.</span>
     </div>
     <div class="table-wrap"><table><thead><tr><th><input type="checkbox" id="ldTodos"></th><th>Código</th><th>Persona</th><th>Fecha</th><th>Estado</th><th>Detalle</th></tr></thead><tbody>
-    ${d.vouchers.map(v => `<tr><td><input type="checkbox" class="ldSel" value="${esc(v.voucherId)}"></td><td>${esc(v.codigo)}</td><td>${esc(v.personaNombre || '—')}</td>
+    ${d.vouchers.map(v => `<tr><td><input type="checkbox" class="ldSel" value="${esc(v.voucherId)}"></td><td>${esc(v.codigo)}</td><td>${v.personaNombre ? esc(v.personaNombre) : (v.nroPortador ? 'N° ' + esc(v.nroPortador) : '—')}</td>
       <td>${esc(fechaLeg(v.fechaValidez))}</td><td>${badge(v.estado)}</td>
       <td class="muted">${v.entregadoA ? 'Recibió: ' + esc(v.entregadoA) + '<br>' : ''}${v.usadoEn ? 'Usado ' + esc(fechaLeg(v.usadoEn)) + ' en ' + esc(nomComedor(v.comedorUso)) : ''}${Number(v.reimpresiones) ? '<br>Reimpreso ' + esc(v.reimpresiones) + 'x' : ''}</td></tr>`).join('')}
     </tbody></table></div></div>`;
@@ -1451,7 +1455,7 @@ RENDER.config = async (main) => {
     <div class="card"><h3>Ticket de prueba</h3><p class="muted">Vista previa con los valores del formulario (aunque no estén guardados). Imprime un ticket de ejemplo (no se registra) para ajustar la impresora.</p>
     <div id="cfPrevia" style="background:#fff;border:1px solid #ccc;width:fit-content;max-width:100%;margin:0 auto 12px"></div>
     <button class="btn sec" id="cfPrueba" type="button">Imprimir prueba</button></div>`;
-  const ejemplo = { codigo: 'V0000000-PRUEBA00', grupo: 'Grupo de ejemplo', persona: 'Juan Pérez', tipo: 'Almuerzo',
+  const ejemplo = { codigo: 'V0000000-PRUEBA00', grupo: 'Grupo de ejemplo', persona: '', nro: '12', tipo: 'Almuerzo',
     fecha: fechaLeg(hoyISO()), franja: '12:00 a 15:00', comedores: 'Comedor Central', reimpresion: false };
   // Config del ticket tomada del formulario, para previsualizar e imprimir sin guardar.
   const cfgForm = () => {
