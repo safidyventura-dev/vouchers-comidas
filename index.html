@@ -828,7 +828,8 @@ RENDER.emitir = async (main) => {
     <div id="emPortador" class="hidden"><div class="field" style="max-width:220px"><label>Cantidad por día</label><input id="emCant" type="number" min="1" value="1"></div></div>
     <div id="emNominativo" class="hidden">
       <div class="row"><div class="field"><label>Personas</label><input id="emFiltro" placeholder="Filtrar por nombre o documento"></div>
-        <button class="btn sec small" id="emTodos" type="button">Todos</button><button class="btn sec small" id="emNinguno" type="button">Ninguno</button></div>
+        <button class="btn sec small" id="emTodos" type="button">Todos</button><button class="btn sec small" id="emNinguno" type="button">Ninguno</button>
+        <button class="btn sec small" id="emNueva" type="button">+ Nueva persona</button></div>
       <div class="lista-personas" id="emPersonas"></div>
       <p class="muted" id="emYaTienen"></p>
     </div>
@@ -851,6 +852,8 @@ RENDER.emitir = async (main) => {
     return porDia * dias();
   };
   const actualizarTotal = () => { $('#emTotal').textContent = `Total a emitir: ${total()} voucher(s) en ${dias()} día(s)`; };
+  const etiquetaPersona = p =>
+    `<label><input type="checkbox" value="${esc(p.personaId)}" checked> ${esc(p.nombre)} <span class="muted">${esc(p.documento)}<span class="ya"></span></span></label>`;
   const pintarPersonas = () => {
     const f = $('#emFiltro').value.toLowerCase();
     $$('#emPersonas label').forEach(l => l.classList.toggle('hidden', f && l.textContent.toLowerCase().indexOf(f) < 0));
@@ -888,9 +891,8 @@ RENDER.emitir = async (main) => {
     $('#emInfoGrupo').textContent = `${nomMod} · Válido en: ${String(g.comedoresIds).split(',').map(nomComedor).join(', ')}`;
     if (g.modalidad !== 'PORTADOR') {
       personas = (await intentar(api('listarCatalogo', 'personas', { grupoId: g.grupoId }))).filter(activo);
-      $('#emPersonas').innerHTML = personas.length ? personas.map(p =>
-        `<label><input type="checkbox" value="${esc(p.personaId)}" checked> ${esc(p.nombre)} <span class="muted">${esc(p.documento)}<span class="ya"></span></span></label>`).join('')
-        : '<p class="muted">El grupo no tiene personas activas. Cargalas en Catálogos.</p>';
+      $('#emPersonas').innerHTML = personas.length ? personas.map(etiquetaPersona).join('')
+        : '<p class="muted">El grupo no tiene personas activas. Agregalas con "+ Nueva persona".</p>';
     }
     await mostrarModo();
   };
@@ -901,6 +903,32 @@ RENDER.emitir = async (main) => {
   $('#emPersonas').onchange = actualizarTotal;
   $('#emFiltro').oninput = pintarPersonas;
   $('#emTodos').onclick = () => { $$('#emPersonas label:not(.hidden) input').forEach(c => c.checked = true); actualizarTotal(); };
+  // Alta rápida sin salir de Emitir: la persona nueva queda en el grupo, tildada y al final de la lista.
+  $('#emNueva').onclick = async () => {
+    const g = grupoSel();
+    if (!g) return toast('Elegí un grupo.', true);
+    let v = { nombre: '', documento: '' };
+    for (;;) {
+      const r = await modal('Nueva persona en ' + g.nombre, `<div class="field"><label>Nombre y apellido</label><input name="nombre" maxlength="120" value="${esc(v.nombre)}"></div>
+        <div class="field"><label>Documento (opcional)</label><input name="documento" maxlength="30" value="${esc(v.documento)}"></div>`,
+        [{ id: 'no', label: 'Cancelar', cls: 'sec' }, { id: 'si', label: 'Agregar' }]);
+      if (r.boton !== 'si') return;
+      v = { nombre: r.datos.nombre.trim(), documento: r.datos.documento.trim() };
+      if (!v.nombre) { toast('El nombre es obligatorio.', true); continue; }
+      let p;
+      try { p = await intentar(api('guardarCatalogo', 'personas', { grupoId: g.grupoId, nombre: v.nombre, documento: v.documento })); }
+      catch (e) { continue; } // el error ya se mostró: se reabre con lo escrito para corregirlo
+      if (grupoSel() !== g) return; // cambiaron de grupo mientras se guardaba
+      if (!personas.length) $('#emPersonas').innerHTML = '';
+      personas.push(p);
+      $('#emPersonas').insertAdjacentHTML('beforeend', etiquetaPersona(p));
+      $('#emFiltro').value = '';
+      pintarPersonas();
+      $('#emPersonas').lastElementChild.scrollIntoView({ block: 'nearest' });
+      toast('Se agregó a ' + p.nombre + ' al grupo.');
+      return actualizarTotal();
+    }
+  };
   $('#emNinguno').onclick = () => { $$('#emPersonas label:not(.hidden) input').forEach(c => c.checked = false); actualizarTotal(); };
   if (pre.grupoId) await $('#emGrupo').onchange(); else actualizarTotal();
 
