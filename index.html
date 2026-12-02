@@ -853,7 +853,8 @@ RENDER.emitir = async (main) => {
   };
   const actualizarTotal = () => { $('#emTotal').textContent = `Total a emitir: ${total()} voucher(s) en ${dias()} día(s)`; };
   const etiquetaPersona = p =>
-    `<label><input type="checkbox" value="${esc(p.personaId)}" checked> ${esc(p.nombre)} <span class="muted">${esc(p.documento)}<span class="ya"></span></span></label>`;
+    `<label><input type="checkbox" value="${esc(p.personaId)}" checked> ${esc(p.nombre)} <span class="muted">${esc(p.documento)}<span class="ya"></span></span>
+      <button class="btn sec small" data-quitar="${esc(p.personaId)}" type="button" title="Quitar del grupo" style="margin-left:auto">✕</button></label>`;
   const pintarPersonas = () => {
     const f = $('#emFiltro').value.toLowerCase();
     $$('#emPersonas label').forEach(l => l.classList.toggle('hidden', f && l.textContent.toLowerCase().indexOf(f) < 0));
@@ -890,7 +891,7 @@ RENDER.emitir = async (main) => {
     const nomMod = { NOMINATIVO: 'Nominativo', PORTADOR: 'Al portador', MIXTO: 'Mixto (al portador + nominativos)' }[g.modalidad] || g.modalidad;
     $('#emInfoGrupo').textContent = `${nomMod} · Válido en: ${String(g.comedoresIds).split(',').map(nomComedor).join(', ')}`;
     if (g.modalidad !== 'PORTADOR') {
-      personas = (await intentar(api('listarCatalogo', 'personas', { grupoId: g.grupoId }))).filter(activo);
+      personas = (await intentar(api('listarCatalogo', 'personas', { grupoId: g.grupoId }))).filter(activo).sort(porNombre);
       $('#emPersonas').innerHTML = personas.length ? personas.map(etiquetaPersona).join('')
         : '<p class="muted">El grupo no tiene personas activas. Agregalas con "+ Nueva persona".</p>';
     }
@@ -901,6 +902,18 @@ RENDER.emitir = async (main) => {
   $('#emTipo').onchange = () => { if (modalidad() === 'NOMINATIVO') marcarYaTienen(); };
   $('#emCant').oninput = actualizarTotal;
   $('#emPersonas').onchange = actualizarTotal;
+  // ✕ en cada persona: la quita del grupo sin salir de Emitir (el clic no tilda/destilda la casilla).
+  $('#emPersonas').onclick = async (e) => {
+    const b = e.target.closest('[data-quitar]');
+    if (!b) return;
+    e.preventDefault();
+    const g = grupoSel(), p = personas.find(x => x.personaId === b.dataset.quitar);
+    if (!p || !await quitarPersona(p) || grupoSel() !== g) return;
+    personas = personas.filter(x => x !== p);
+    b.closest('label').remove();
+    if (!personas.length) $('#emPersonas').innerHTML = '<p class="muted">El grupo no tiene personas activas. Agregalas con "+ Nueva persona".</p>';
+    actualizarTotal();
+  };
   $('#emFiltro').oninput = pintarPersonas;
   $('#emTodos').onclick = () => { $$('#emPersonas label:not(.hidden) input').forEach(c => c.checked = true); actualizarTotal(); };
   // Alta rápida sin salir de Emitir: la persona nueva queda en el grupo, tildada y al final de la lista.
@@ -920,11 +933,15 @@ RENDER.emitir = async (main) => {
       catch (e) { continue; } // el error ya se mostró: se reabre con lo escrito para corregirlo
       if (grupoSel() !== g) return; // cambiaron de grupo mientras se guardaba
       if (!personas.length) $('#emPersonas').innerHTML = '';
-      personas.push(p);
-      $('#emPersonas').insertAdjacentHTML('beforeend', etiquetaPersona(p));
+      // Se inserta en su lugar alfabético
+      const sig = personas.find(x => porNombre(x, p) > 0);
+      personas.push(p); personas.sort(porNombre);
+      const ref = sig && $(`#emPersonas input[value="${CSS.escape(sig.personaId)}"]`);
+      if (ref) ref.closest('label').insertAdjacentHTML('beforebegin', etiquetaPersona(p));
+      else $('#emPersonas').insertAdjacentHTML('beforeend', etiquetaPersona(p));
       $('#emFiltro').value = '';
       pintarPersonas();
-      $('#emPersonas').lastElementChild.scrollIntoView({ block: 'nearest' });
+      $(`#emPersonas input[value="${CSS.escape(p.personaId)}"]`).scrollIntoView({ block: 'nearest' });
       toast('Se agregó a ' + p.nombre + ' al grupo.');
       return actualizarTotal();
     }
@@ -1665,6 +1682,18 @@ async function editarEnModal(titulo, campos, valores) {
 }
 
 /* ===================== Catálogos ===================== */
+const porNombre = (a, b) => String(a.nombre).localeCompare(String(b.nombre), 'es', { sensitivity: 'base' });
+
+/**
+ * Quita a una persona de su grupo (baja lógica: queda inactiva y se puede reactivar).
+ * Los vouchers que ya tenga emitidos no se tocan. Devuelve true si se quitó.
+ */
+async function quitarPersona(p) {
+  if (!await confirmar('Quitar persona', `${p.nombre} deja de aparecer en ${nomGrupo(p.grupoId)} para emitirle vouchers. Los vouchers que ya tiene emitidos siguen valiendo (si hace falta, anulalos aparte). Se puede reactivar desde Catálogos → Personas.`, 'Quitar', 'danger')) return false;
+  await intentar(api('guardarCatalogo', 'personas', { personaId: p.personaId, activo: 'FALSE' }));
+  toast('Se quitó a ' + p.nombre + ' de ' + nomGrupo(p.grupoId) + '.');
+  return true;
+}
 const DEF_CATALOGOS = {
   comedores: {
     titulo: 'Comedores', id: 'comedorId', solo: 'ADMIN',
@@ -1710,6 +1739,8 @@ async function mostrarCatalogo(nombre, grupoId) {
   const esPersonas = nombre === 'personas';
   if (esPersonas && !grupoId) grupoId = (APP.grupos.find(g => g.modalidad !== 'PORTADOR' && activo(g)) || {}).grupoId || '';
   const lista = esPersonas && !grupoId ? [] : await intentar(api('listarCatalogo', nombre, esPersonas ? { grupoId } : null));
+  // Personas: primero las activas, después las quitadas; cada parte en orden alfabético.
+  if (esPersonas) lista.sort((a, b) => (activo(a) ? 0 : 1) - (activo(b) ? 0 : 1) || porNombre(a, b));
   cont.innerHTML = `<div class="card"><div class="row" style="justify-content:space-between;align-items:center">
       <h2>${esc(def.titulo)}</h2><button class="btn" id="catNuevo" type="button">+ Nuevo</button></div>
     ${esPersonas ? `<div class="row"><div class="field"><label>Grupo</label><select id="catGrupo">${opciones(APP.grupos, 'grupoId', grupoId, 'Elegí…')}</select></div>
@@ -1718,7 +1749,9 @@ async function mostrarCatalogo(nombre, grupoId) {
     <div class="table-wrap"><table><thead><tr>${def.columnas.map(c => `<th>${esc(c[1])}</th>`).join('')}<th>Estado</th><th></th></tr></thead><tbody>
     ${lista.map(o => `<tr>${def.columnas.map(c => `<td>${esc(c[2] ? c[2](o[c[0]]) : o[c[0]])}</td>`).join('')}
       <td>${activo(o) ? 'Activo' : '<span class="muted">Inactivo</span>'}</td>
-      <td><button class="btn sec small" data-edit="${esc(o[def.id])}" type="button">Editar</button></td></tr>`).join('') ||
+      <td style="white-space:nowrap"><button class="btn sec small" data-edit="${esc(o[def.id])}" type="button">Editar</button>
+        ${esPersonas ? (activo(o) ? `<button class="btn danger small" data-quitar="${esc(o[def.id])}" type="button">Quitar</button>`
+          : `<button class="btn sec small" data-reactivar="${esc(o[def.id])}" type="button">Reactivar</button>`) : ''}</td></tr>`).join('') ||
       `<tr><td colspan="${def.columnas.length + 2}" class="muted">Sin registros.</td></tr>`}
     </tbody></table></div></div>`;
 
@@ -1738,6 +1771,15 @@ async function mostrarCatalogo(nombre, grupoId) {
   };
   $$('#catCont [data-edit]').forEach(b => b.onclick = () => guardar(lista.find(o => o[def.id] === b.dataset.edit), 'Editar'));
   if (esPersonas) {
+    $$('#catCont [data-quitar]').forEach(b => b.onclick = async () => {
+      if (await quitarPersona(lista.find(o => o.personaId === b.dataset.quitar))) mostrarCatalogo('personas', grupoId);
+    });
+    $$('#catCont [data-reactivar]').forEach(b => b.onclick = async () => {
+      const p = lista.find(o => o.personaId === b.dataset.reactivar);
+      await intentar(api('guardarCatalogo', 'personas', { personaId: p.personaId, activo: 'TRUE' }));
+      toast(p.nombre + ' vuelve a estar en ' + nomGrupo(grupoId) + '.');
+      mostrarCatalogo('personas', grupoId);
+    });
     $('#catGrupo').onchange = () => mostrarCatalogo('personas', $('#catGrupo').value);
     $('#catImportar').onclick = async () => {
       if (!grupoId) return toast('Elegí un grupo.', true);
