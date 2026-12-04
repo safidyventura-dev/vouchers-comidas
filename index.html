@@ -167,12 +167,18 @@
   .ticket .nro small { display: block; font-size: 9px; font-weight: 700; }
   .ticket .pie { font-size: 9px; margin-top: 2mm; }
   .ticket .reimp { font-size: 10px; font-weight: 700; }
-  /* Marca de agua (áreas con otro pagador): detrás del texto y a la derecha del QR, que queda limpio. */
+  /* Marca de agua (áreas con otro pagador): atraviesa todo el ticket por detrás del QR y de los textos. */
   .ticket.con-marca { position: relative; overflow: hidden; }
   .ticket.con-marca > :not(.marca) { position: relative; z-index: 1; }
-  .ticket .marca { position: absolute; inset: 0 0 0 calc(var(--qr-mm, 18mm) + 4mm); z-index: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; }
+  .ticket .marca { position: absolute; inset: 0; z-index: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; }
   .ticket .marca span { transform: rotate(-20deg); font-size: 9mm; white-space: nowrap; font-weight: 900; letter-spacing: .06em; line-height: 1;
     color: transparent; -webkit-text-stroke: .35mm #000; }
+  /* Halo blanco fino alrededor de cada letra (se hereda a todos los textos): la marca no ensucia la
+     lectura y se tapa lo mínimo. Desplazamientos fijos, sin desenfoque, para que la térmica no haga grises. */
+  .ticket.con-marca { --h: .35mm; text-shadow: var(--h) 0 #fff, calc(-1 * var(--h)) 0 #fff, 0 var(--h) #fff, 0 calc(-1 * var(--h)) #fff,
+    var(--h) var(--h) #fff, calc(-1 * var(--h)) var(--h) #fff, var(--h) calc(-1 * var(--h)) #fff, calc(-1 * var(--h)) calc(-1 * var(--h)) #fff; }
+  .ticket .marca span { text-shadow: none; }
+  .ticket.con-marca .nro { background: #fff; }
 
   .tema { min-width: 34px; }
 
@@ -616,7 +622,8 @@ function extraerCodigo(txt) {
 function marcaAguaHtml(texto, c) {
   texto = String(texto || '').trim();
   if (!texto) return '';
-  // Va a la derecha de la columna del QR (que tiene fondo blanco y la taparía) y el QR queda sin rayas.
+  // Atraviesa todo el ticket por detrás: el QR (SVG con fondo blanco) y los textos (fondo blanco
+  // ajustado, ver css) la tapan, así no ensucia la lectura y asoma en los espacios libres.
   // El tamaño y el ángulo finales los pone ajustarMarcas() midiendo el ticket ya dibujado.
   return `<div class="marca" aria-hidden="true"><span>${esc(texto)}</span></div>`;
 }
@@ -624,9 +631,6 @@ function marcaAguaHtml(texto, c) {
 /** Inclina cada marca según la diagonal de su zona y la agranda/achica hasta ocuparla sin cortarse. */
 function ajustarMarcas(root) {
   root.querySelectorAll('.ticket .marca').forEach(m => {
-    // La zona empieza donde termina la columna del QR (el código de abajo la hace más ancha que el QR).
-    const qr = m.parentNode.querySelector('.col-qr');
-    if (qr) m.style.left = Math.ceil(qr.getBoundingClientRect().right - m.parentNode.getBoundingClientRect().left + 4) + 'px';
     const s = m.querySelector('span'), cw = m.clientWidth, ch = m.clientHeight;
     if (!cw || !ch) return;
     const a = Math.min(Math.atan2(ch, cw), 35 * Math.PI / 180), cos = Math.cos(a), sin = Math.sin(a);
@@ -643,7 +647,7 @@ function ticketHtml(t, i, c = APP.config) {
     ${marcaAguaHtml(t.marcaAgua, c)}
     ${c.logoUrl && c.logoEscala > 0 ? `<img class="logo" src="${esc(c.logoUrl)}" alt="" style="width:${Number(c.logoEscala)}%">` : ''}
     <div class="org">${esc(c.orgNombre)}</div>
-    <div class="tipo">${esc(String(t.tipo).toUpperCase())}</div>
+    <div class="tipo"><span>${esc(String(t.tipo).toUpperCase())}</span></div>
     <div class="cuerpo">
       <div class="col-qr">
         <div class="qr" id="qr${i}"></div>
