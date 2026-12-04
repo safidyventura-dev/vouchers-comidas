@@ -167,6 +167,12 @@
   .ticket .nro small { display: block; font-size: 9px; font-weight: 700; }
   .ticket .pie { font-size: 9px; margin-top: 2mm; }
   .ticket .reimp { font-size: 10px; font-weight: 700; }
+  /* Marca de agua (áreas con otro pagador): detrás del texto y a la derecha del QR, que queda limpio. */
+  .ticket.con-marca { position: relative; overflow: hidden; }
+  .ticket.con-marca > :not(.marca) { position: relative; z-index: 1; }
+  .ticket .marca { position: absolute; inset: 0 0 0 calc(var(--qr-mm, 18mm) + 4mm); z-index: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; }
+  .ticket .marca span { transform: rotate(-20deg); font-size: 9mm; white-space: nowrap; font-weight: 900; letter-spacing: .06em; line-height: 1;
+    color: transparent; -webkit-text-stroke: .35mm #000; }
 
   .tema { min-width: 34px; }
 
@@ -603,8 +609,38 @@ function extraerCodigo(txt) {
 }
 
 /* ===================== Impresión de tickets ===================== */
+/**
+ * Marca de agua del área (otro pagador): letras caladas (solo contorno, en negro) en diagonal,
+ * porque la térmica no imprime grises. El tamaño sale del ancho del papel y del largo del texto.
+ */
+function marcaAguaHtml(texto, c) {
+  texto = String(texto || '').trim();
+  if (!texto) return '';
+  // Va a la derecha de la columna del QR (que tiene fondo blanco y la taparía) y el QR queda sin rayas.
+  // El tamaño y el ángulo finales los pone ajustarMarcas() midiendo el ticket ya dibujado.
+  return `<div class="marca" aria-hidden="true"><span>${esc(texto)}</span></div>`;
+}
+
+/** Inclina cada marca según la diagonal de su zona y la agranda/achica hasta ocuparla sin cortarse. */
+function ajustarMarcas(root) {
+  root.querySelectorAll('.ticket .marca').forEach(m => {
+    // La zona empieza donde termina la columna del QR (el código de abajo la hace más ancha que el QR).
+    const qr = m.parentNode.querySelector('.col-qr');
+    if (qr) m.style.left = Math.ceil(qr.getBoundingClientRect().right - m.parentNode.getBoundingClientRect().left + 4) + 'px';
+    const s = m.querySelector('span'), cw = m.clientWidth, ch = m.clientHeight;
+    if (!cw || !ch) return;
+    const a = Math.min(Math.atan2(ch, cw), 35 * Math.PI / 180), cos = Math.cos(a), sin = Math.sin(a);
+    s.style.transform = `rotate(${(-a * 180 / Math.PI).toFixed(1)}deg)`;
+    s.style.fontSize = '20px';
+    const w = s.offsetWidth, h = s.offsetHeight;
+    const k = Math.min(cw * 0.96 / (w * cos + h * sin), ch * 0.96 / (w * sin + h * cos));
+    s.style.fontSize = (20 * k).toFixed(1) + 'px';
+  });
+}
+
 function ticketHtml(t, i, c = APP.config) {
-  return `<div class="ticket">
+  return `<div class="ticket${t.marcaAgua ? ' con-marca' : ''}">
+    ${marcaAguaHtml(t.marcaAgua, c)}
     ${c.logoUrl && c.logoEscala > 0 ? `<img class="logo" src="${esc(c.logoUrl)}" alt="" style="width:${Number(c.logoEscala)}%">` : ''}
     <div class="org">${esc(c.orgNombre)}</div>
     <div class="tipo">${esc(String(t.tipo).toUpperCase())}</div>
@@ -655,7 +691,15 @@ function imprimirTickets(tickets, cfg = APP.config) {
   tickets.forEach((t, i) => { document.getElementById('qr' + i).innerHTML = qrSvg(t.qr || t.codigo); });
   const imgs = $$('img.logo', area);
   Promise.all(imgs.map(img => img.complete ? 1 : new Promise(r => { img.onload = img.onerror = r; })))
-    .then(() => setTimeout(() => window.print(), 400));
+    .then(() => {
+      if ($('.marca', area)) {
+        // En pantalla el área está oculta (mide 0): se muestra fuera de la vista solo para medir.
+        area.style.cssText += ';display:block;position:absolute;left:-10000px;top:0';
+        ajustarMarcas(area);
+        ['display', 'position', 'left', 'top'].forEach(p => area.style.removeProperty(p));
+      }
+      setTimeout(() => window.print(), 400);
+    });
 }
 
 /* ===================== Sesión y navegación ===================== */
@@ -1708,11 +1752,12 @@ const DEF_CATALOGOS = {
   },
   grupos: {
     titulo: 'Grupos', id: 'grupoId', solo: 'ADMIN',
-    columnas: [['nombre', 'Nombre'], ['modalidad', 'Modalidad'], ['responsable', 'Responsable'], ['comedoresIds', 'Comedores', ids => String(ids).split(',').map(nomComedor).join(', ')]],
+    columnas: [['nombre', 'Nombre'], ['modalidad', 'Modalidad'], ['responsable', 'Responsable'], ['marcaAgua', 'Marca de agua'], ['comedoresIds', 'Comedores', ids => String(ids).split(',').map(nomComedor).join(', ')]],
     campos: () => [{ name: 'nombre', label: 'Nombre' },
       { name: 'modalidad', label: 'Modalidad', type: 'select', options: [{ v: 'NOMINATIVO', l: 'Nominativo (a nombre de cada persona)' }, { v: 'PORTADOR', l: 'Al portador' }, { v: 'MIXTO', l: 'Mixto (al portador + nominativos a medida que se conocen)' }] },
       { name: 'responsable', label: 'Responsable' }, { name: 'contacto', label: 'Contacto (teléfono / email)' },
       { name: 'comedoresIds', label: 'Comedores donde vale', type: 'multi', options: APP.comedores.filter(activo).map(c => ({ v: c.comedorId, l: c.nombre })) },
+      { name: 'marcaAgua', label: 'Marca de agua en el ticket (vacío = sin marca; ej. MILO J)' },
       { name: 'activo', label: 'Activo', type: 'bool', def: 'TRUE' }]
   },
   personas: {
@@ -1846,10 +1891,13 @@ RENDER.config = async (main) => {
   main.innerHTML = `<div class="card"><h2>Configuración</h2><form id="cfForm">${formHtml(campos, c)}
     <button class="btn" type="submit">Guardar</button></form></div>
     <div class="card"><h3>Ticket de prueba</h3><p class="muted">Vista previa con los valores del formulario (aunque no estén guardados). Imprime un ticket de ejemplo (no se registra) para ajustar la impresora.</p>
+    <label>Marca de agua de prueba (la real se carga en cada área, en Catálogos › Grupos)
+      <input id="cfMarca" maxlength="16" placeholder="MILO J"></label>
     <div id="cfPrevia" style="background:#fff;border:1px solid #ccc;width:fit-content;max-width:100%;margin:0 auto 12px"></div>
     <button class="btn sec" id="cfPrueba" type="button">Imprimir prueba</button></div>`;
   const ejemplo = { codigo: 'V0000000-PRUEBA00', grupo: 'Grupo de ejemplo', persona: '', nro: '12', tipo: 'Almuerzo',
-    fecha: fechaLeg(hoyISO()), franja: '12:00 a 15:00', comedores: 'Comedor Central', reimpresion: false };
+    fecha: fechaLeg(hoyISO()), franja: '12:00 a 15:00', comedores: 'Comedor Central', reimpresion: false, marcaAgua: '' };
+  $('#cfMarca').oninput = () => { ejemplo.marcaAgua = $('#cfMarca').value.trim(); previa(); };
   // Config del ticket tomada del formulario, para previsualizar e imprimir sin guardar.
   const cfgForm = () => {
     const v = n => $(`#cfForm [name="${n}"]`).value;
@@ -1864,6 +1912,9 @@ RENDER.config = async (main) => {
     p.style.setProperty('--qr-mm', cfg.qrTamano + 'mm');
     p.innerHTML = ticketHtml(ejemplo, 'prev', cfg);
     if (window.qrcode) $('#qrprev').innerHTML = qrSvg(ejemplo.codigo);
+    const logo = $('img.logo', p);
+    if (logo && !logo.complete) logo.onload = () => ajustarMarcas(p);
+    ajustarMarcas(p);
   };
   $('#cfForm').addEventListener('input', previa);
   previa();
